@@ -9,9 +9,14 @@ import { db1, db2 } from "../firebase-config.js";
 import {
     ref,
     onValue,
+    get,
     query,
     limitToLast
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import {
+    getSlaThresholdMinutes,
+    evaluateReportSla
+} from "./sla-config.js";
 
 (function () {
     // 1. Verify Role: Only Admin and Petugas should receive these alerts
@@ -75,8 +80,42 @@ import {
         }
     }
 
+    // Nada Peringatan Eskalasi Keterlambatan Respon (3 Rapid Urgent Beeps)
+    function playOverdueEscalationChime() {
+        try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return;
+            if (!audioCtx) audioCtx = new AudioContextClass();
+            if (audioCtx.state === "suspended") audioCtx.resume();
+
+            const now = audioCtx.currentTime;
+            const freqs = [784, 988, 1175]; // G5, B5, D6 rapid urgent pulse
+
+            freqs.forEach((freq, idx) => {
+                const startTime = now + (idx * 0.14);
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = "sawtooth";
+                osc.frequency.setValueAtTime(freq, startTime);
+                gain.gain.setValueAtTime(0.24, startTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(startTime);
+                osc.stop(startTime + 0.12);
+            });
+        } catch (e) {
+            console.warn("Overdue chime error:", e);
+        }
+    }
+
     // 4. Session Storage & Deduplication Management
     const STORAGE_KEY = "panic_seen_alerts_ids";
+    const OVERDUE_STORAGE_KEY = "panic_seen_overdue_alerts_ids";
+    const UNHANDLED_24H_STORAGE_KEY = "panic_seen_unhandled_24h_alert_ids";
+
     function getSeenAlertIds() {
         try {
             const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -90,13 +129,54 @@ import {
         try {
             const seen = getSeenAlertIds();
             seen.add(id);
-            // Cap at last 200 items to keep session storage clean
             const arr = Array.from(seen).slice(-200);
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
         } catch (e) { }
     }
 
+    function getSeenOverdueAlertIds() {
+        try {
+            const raw = sessionStorage.getItem(OVERDUE_STORAGE_KEY);
+            return raw ? new Set(JSON.parse(raw)) : new Set();
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    function markOverdueAlertAsSeen(id) {
+        try {
+            const seen = getSeenOverdueAlertIds();
+            seen.add(id);
+            const arr = Array.from(seen).slice(-200);
+            sessionStorage.setItem(OVERDUE_STORAGE_KEY, JSON.stringify(arr));
+        } catch (e) { }
+    }
+
+    function getSeenUnhandled24HourAlertIds() {
+        try {
+            const raw = localStorage.getItem(UNHANDLED_24H_STORAGE_KEY);
+            return raw ? new Set(JSON.parse(raw)) : new Set();
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    function markUnhandled24HourAlertAsSeen(id) {
+        try {
+            const seen = getSeenUnhandled24HourAlertIds();
+            seen.add(id);
+            localStorage.setItem(
+                UNHANDLED_24H_STORAGE_KEY,
+                JSON.stringify(Array.from(seen).slice(-200)),
+            );
+        } catch (e) { }
+    }
+
     const seenAlertIds = getSeenAlertIds();
+    const seenOverdueAlertIds = getSeenOverdueAlertIds();
+    const seenUnhandled24HourAlertIds = getSeenUnhandled24HourAlertIds();
+    const pendingUnhandled24HourAlertIds = new Set();
+    const unhandledReportsRegistry = new Map();
     const pageStartTime = Date.now();
     // Allow notifications for reports created up to 20 seconds before page load
     const freshThreshold = pageStartTime - 20000;
@@ -278,6 +358,199 @@ import {
         }
     }
 
+    // 5b. Overdue Escalation Toast (Peringatan Keterlambatan Respons Petugas)
+    function showOverdueEscalationToast(data, slaResult) {
+        const toastId = "overdue_toast_" + (data.id || Math.random().toString(36).substring(2, 9));
+        if (document.getElementById(toastId)) return;
+
+        const card = document.createElement("div");
+        card.id = toastId;
+        card.className = "emergency-toast-card toast-overdue";
+
+        const targetUrl = data.targetUrl || (role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.dashboard || "/dashboard"));
+
+        card.innerHTML = `
+            <div class="emergency-toast-header" style="background: linear-gradient(135deg, rgba(220, 38, 38, 0.22) 0%, rgba(220, 38, 38, 0.05) 100%); border-bottom-color: rgba(220, 38, 38, 0.35);">
+                <div class="emergency-toast-badge-group">
+                    <span class="emergency-toast-badge toast-badge-overdue">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        RESPON TERLAMBAT (> ${getSlaThresholdMinutes()}M)
+                    </span>
+                    <span class="toast-overdue-timer">
+                        <i class="fa-regular fa-clock"></i>
+                        ${escapeHtml(slaResult.durationText)}
+                    </span>
+                </div>
+                <button type="button" class="emergency-toast-close" title="Tutup Notifikasi" aria-label="Tutup">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="emergency-toast-body">
+                <div class="emergency-toast-title-row">
+                    <span class="emergency-toast-sender" style="color: #dc2626; font-weight: 800;" title="${escapeHtml(data.senderName || 'Warga')}">
+                        <i class="fa-solid fa-bell-slash" style="color: #dc2626; font-size: 13px;"></i>
+                        Peringatan: Belum Ditangani Petugas!
+                    </span>
+                </div>
+                <div class="emergency-toast-info-list">
+                    <div class="emergency-toast-info-item">
+                        <i class="fa-solid fa-user"></i>
+                        <strong>${escapeHtml(data.senderName || 'Warga')}</strong> ${data.phone && data.phone !== '-' ? `(${escapeHtml(data.phone)})` : ''}
+                    </div>
+                    <div class="emergency-toast-info-item">
+                        <i class="fa-solid fa-location-dot"></i>
+                        <span>${escapeHtml(data.location || '-')}</span>
+                    </div>
+                    ${data.note && data.note !== '-' ? `
+                        <div class="emergency-toast-info-item item-note">
+                            <i class="fa-solid fa-comment-dots"></i>
+                            <span>"${escapeHtml(data.note)}"</span>
+                        </div>
+                    ` : ''}
+                </div>
+                <div class="emergency-toast-actions">
+                    <a href="${targetUrl}" class="emergency-toast-btn-view" style="background: #dc2626; border-color: #b91c1c; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.4);">
+                        <i class="fa-solid fa-person-running"></i>
+                        <span>Tangani Laporan Sekarang</span>
+                    </a>
+                </div>
+            </div>
+            <div class="emergency-toast-progress-wrap">
+                <div class="emergency-toast-progress-bar" style="background: linear-gradient(90deg, #dc2626 0%, #b91c1c 100%);"></div>
+            </div>
+        `;
+
+        container.prepend(card);
+        playOverdueEscalationChime();
+
+        const TOTAL_DURATION = 15000;
+        let startTime = Date.now();
+        let remainingTime = TOTAL_DURATION;
+        let timer = null;
+
+        function closeCard() {
+            if (timer) clearTimeout(timer);
+            card.classList.add("toast-closing");
+            setTimeout(() => {
+                if (card.parentNode) card.parentNode.removeChild(card);
+            }, 320);
+        }
+
+        function startTimer() {
+            startTime = Date.now();
+            timer = setTimeout(closeCard, remainingTime);
+        }
+
+        function pauseTimer() {
+            clearTimeout(timer);
+            remainingTime -= (Date.now() - startTime);
+            if (remainingTime < 500) remainingTime = 500;
+        }
+
+        startTimer();
+        card.addEventListener("mouseenter", pauseTimer);
+        card.addEventListener("mouseleave", startTimer);
+
+        const btnClose = card.querySelector(".emergency-toast-close");
+        if (btnClose) {
+            btnClose.addEventListener("click", (e) => {
+                e.stopPropagation();
+                closeCard();
+            });
+        }
+    }
+
+    function showUnhandled24HourToast(data) {
+        const toastId = `unhandled_24h_toast_${data.id}`;
+        if (document.getElementById(toastId)) return;
+
+        const card = document.createElement("div");
+        card.id = toastId;
+        card.className = "emergency-toast-card toast-overdue";
+
+        const reportUrl = role === "petugas"
+            ? `${window.appUrls?.petugasHistory || "/petugas/riwayat-laporan"}?reportId=${encodeURIComponent(data.reportId)}`
+            : (window.appUrls?.recapPublic || "/recap-public");
+        const reportTime = new Intl.DateTimeFormat("id-ID", {
+            dateStyle: "medium",
+            timeStyle: "short",
+        }).format(new Date(data.reportCreatedAt));
+
+        card.innerHTML = `
+            <div class="emergency-toast-header">
+                <div class="emergency-toast-badge-group">
+                    <span class="emergency-toast-badge toast-badge-overdue">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        BELUM DITANGANI 24 JAM
+                    </span>
+                </div>
+                <button type="button" class="emergency-toast-close" title="Tutup Notifikasi" aria-label="Tutup">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="emergency-toast-body">
+                <div class="emergency-toast-title-row">
+                    <strong class="emergency-toast-sender">
+                        Peringatan: Laporan Panic Button belum ditangani selama 24 jam.
+                    </strong>
+                </div>
+                <div class="emergency-toast-info-list">
+                    <div class="emergency-toast-info-item">
+                        <i class="fa-solid fa-hashtag"></i>
+                        <span>ID Laporan: ${escapeHtml(data.reportId)}</span>
+                    </div>
+                    <div class="emergency-toast-info-item">
+                        <i class="fa-regular fa-clock"></i>
+                        <span>Waktu laporan: ${escapeHtml(reportTime)}</span>
+                    </div>
+                </div>
+                <div class="emergency-toast-actions">
+                    <a href="${escapeHtml(reportUrl)}" class="emergency-toast-btn-view">
+                        <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                        <span>Lihat Laporan</span>
+                    </a>
+                </div>
+            </div>
+            <div class="emergency-toast-progress-wrap">
+                <div class="emergency-toast-progress-bar"></div>
+            </div>
+        `;
+
+        container.prepend(card);
+        playOverdueEscalationChime();
+
+        let remainingTime = 15000;
+        let timer = null;
+        let startTime = Date.now();
+
+        function closeCard() {
+            if (timer) clearTimeout(timer);
+            card.classList.add("toast-closing");
+            setTimeout(() => {
+                if (card.parentNode) card.parentNode.removeChild(card);
+            }, 320);
+        }
+
+        function startTimer() {
+            startTime = Date.now();
+            timer = setTimeout(closeCard, remainingTime);
+        }
+
+        function pauseTimer() {
+            clearTimeout(timer);
+            remainingTime = Math.max(500, remainingTime - (Date.now() - startTime));
+        }
+
+        startTimer();
+        card.addEventListener("mouseenter", pauseTimer);
+        card.addEventListener("mouseleave", startTimer);
+
+        card.querySelector(".emergency-toast-close")?.addEventListener("click", (event) => {
+            event.stopPropagation();
+            closeCard();
+        });
+    }
+
     // 6. Realtime Listener: DB1 (Perumahan Monitor)
     const activePerumahanListeners = new Set();
     const daftarRef = ref(db1, "daftar_perumahan");
@@ -289,7 +562,7 @@ import {
             activePerumahanListeners.add(pKey);
 
             const clusterName = typeof pName === "string" ? pName : pKey;
-            const monitorQuery = query(ref(db1, `perumahan/${pKey}/monitor`), limitToLast(15));
+            const monitorQuery = query(ref(db1, `perumahan/${pKey}/monitor`), limitToLast(20));
 
             onValue(monitorQuery, (mSnap) => {
                 const monitorData = mSnap.val() || {};
@@ -300,31 +573,45 @@ import {
                     const ts = parseTimestamp(rawTime, mVal);
                     const status = String(mVal.status || "").toLowerCase().trim();
 
-                    // If report already completed/resolved, don't show as a new active emergency toast
-                    if (status === "selesai" || status === "completed" || status === "done" || status === "tuntas") {
+                    const houseNo = mVal.houseNumber || mVal.no_rumah || mVal.house_number;
+                    const location = houseNo ? `Rumah No. ${houseNo} (${clusterName})` : clusterName;
+                    const isIoT = mVal.device && !mVal.device.toLowerCase().includes("web");
+                    const type = isIoT ? "Tombol IoT Perumahan" : "Aplikasi Web Warga";
+                    const targetUrl = role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.dashboard || "/dashboard");
+
+                    // Status registry untuk pemantauan keterlambatan
+                    const isResolved = status === "selesai" || status === "completed" || status === "done" || status === "tuntas" || status === "diproses" || status === "proses";
+                    if (isResolved) {
+                        unhandledReportsRegistry.delete(reportKey);
                         seenAlertIds.add(reportKey);
                         markAlertAsSeen(reportKey);
                         return;
                     }
 
-                    // Check if it's already seen
+                    // Daftarkan laporan yang masih belum ditangani ke registry
+                    unhandledReportsRegistry.set(reportKey, {
+                        id: reportKey,
+                        source: "perumahan",
+                        type: type,
+                        senderName: mVal.name || mVal.nama || mVal.username || "Warga Perumahan",
+                        phone: mVal.phone || mVal.phoneNumber || mVal.telepon || "-",
+                        location: location,
+                        note: mVal.message || mVal.pesan || mVal.keterangan || mVal.note || "-",
+                        time: ts,
+                        targetUrl: targetUrl
+                    });
+
+                    // Cek toast laporan baru
                     if (seenAlertIds.has(reportKey)) return;
 
-                    // If report is old (created before freshThreshold), mark as seen and don't trigger toast
                     if (ts < freshThreshold) {
                         seenAlertIds.add(reportKey);
                         markAlertAsSeen(reportKey);
                         return;
                     }
 
-                    // It's a fresh emergency report!
                     seenAlertIds.add(reportKey);
                     markAlertAsSeen(reportKey);
-
-                    const houseNo = mVal.houseNumber || mVal.no_rumah || mVal.house_number;
-                    const location = houseNo ? `Rumah No. ${houseNo} (${clusterName})` : clusterName;
-                    const isIoT = mVal.device && !mVal.device.toLowerCase().includes("web");
-                    const type = isIoT ? "Tombol IoT Perumahan" : "Aplikasi Web Warga";
 
                     showEmergencyToast({
                         id: reportKey,
@@ -335,7 +622,7 @@ import {
                         location: location,
                         note: mVal.message || mVal.pesan || mVal.keterangan || mVal.note || "-",
                         time: ts,
-                        targetUrl: role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.dashboard || "/dashboard")
+                        targetUrl: targetUrl
                     });
                 });
             }, (err) => {
@@ -347,7 +634,7 @@ import {
     });
 
     // 7. Realtime Listener: DB2 (public_panics)
-    const publicPanicsQuery = query(ref(db2, "public_panics"), limitToLast(20));
+    const publicPanicsQuery = query(ref(db2, "public_panics"), limitToLast(25));
     onValue(publicPanicsQuery, (snapshot) => {
         const panicsData = snapshot.val() || {};
         Object.entries(panicsData).forEach(([pId, pVal]) => {
@@ -357,11 +644,30 @@ import {
             const ts = parseTimestamp(rawTime, pVal);
             const status = String(pVal.status || "").toLowerCase().trim();
 
-            if (status === "selesai" || status === "completed" || status === "done") {
+            const isIoT = Boolean(pVal.assigned_device || pVal.assigned_zone);
+            const type = isIoT ? `Tombol IoT (${pVal.assigned_device || pVal.assigned_zone || 'Zona'})` : "Aplikasi Web Publik";
+            const targetUrl = role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.recapPublic || "/recap-public");
+
+            const isResolved = status === "selesai" || status === "completed" || status === "done" || status === "diproses" || status === "proses";
+            if (isResolved) {
+                unhandledReportsRegistry.delete(reportKey);
                 seenAlertIds.add(reportKey);
                 markAlertAsSeen(reportKey);
                 return;
             }
+
+            // Daftarkan laporan aktif yang belum ditangani
+            unhandledReportsRegistry.set(reportKey, {
+                id: reportKey,
+                source: "public",
+                type: type,
+                senderName: pVal.senderName || pVal.name || pVal.user_name || "Pengguna Publik",
+                phone: pVal.phone || pVal.telepon || "-",
+                location: pVal.address || pVal.lokasi || (pVal.latitude ? `${pVal.latitude}, ${pVal.longitude}` : "Area Publik"),
+                note: pVal.description || pVal.note || pVal.keterangan || "-",
+                time: ts,
+                targetUrl: targetUrl
+            });
 
             if (seenAlertIds.has(reportKey)) return;
 
@@ -374,9 +680,6 @@ import {
             seenAlertIds.add(reportKey);
             markAlertAsSeen(reportKey);
 
-            const isIoT = Boolean(pVal.assigned_device || pVal.assigned_zone);
-            const type = isIoT ? `Tombol IoT (${pVal.assigned_device || pVal.assigned_zone || 'Zona'})` : "Aplikasi Web Publik";
-
             showEmergencyToast({
                 id: reportKey,
                 source: "public",
@@ -386,11 +689,81 @@ import {
                 location: pVal.address || pVal.lokasi || (pVal.latitude ? `${pVal.latitude}, ${pVal.longitude}` : "Area Publik"),
                 note: pVal.description || pVal.note || pVal.keterangan || "-",
                 time: ts,
-                targetUrl: role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.recapPublic || "/recap-public")
+                targetUrl: targetUrl
             });
         });
     }, (err) => {
         console.warn("public_panics notification listener error:", err);
+    });
+
+    // 7b. Realtime Listener: Registered-user panic reports overdue by 24 hours
+    const unhandled24HourAlertsRef = ref(db2, "system_settings/unhandled_24h_alerts");
+    onValue(unhandled24HourAlertsRef, async (snapshot) => {
+        const alerts = snapshot.val() || {};
+
+        for (const [alertKey, alert] of Object.entries(alerts)) {
+            if (
+                !alert ||
+                typeof alert !== "object" ||
+                alert.event_type !== "unhandled_24h" ||
+                alert.source !== "public_panics" ||
+                alert.alert_id !== alertKey ||
+                typeof alert.report_id !== "string" ||
+                alert.report_id === "" ||
+                alert.report_id.includes("/") ||
+                typeof alert.user_id !== "string" ||
+                alert.user_id.trim() === "" ||
+                alert.user_id.trim().toLowerCase() === "guest" ||
+                seenUnhandled24HourAlertIds.has(alertKey) ||
+                pendingUnhandled24HourAlertIds.has(alertKey)
+            ) {
+                continue;
+            }
+
+            pendingUnhandled24HourAlertIds.add(alertKey);
+
+            try {
+                const reportSnapshot = await get(
+                    ref(db2, `public_panics/${alert.report_id}`),
+                );
+                if (!reportSnapshot.exists()) continue;
+
+                const report = reportSnapshot.val();
+                if (
+                    !report ||
+                    report.is_guest !== false ||
+                    typeof report.user_id !== "string" ||
+                    report.user_id.trim() !== alert.user_id.trim() ||
+                    typeof report.status !== "string" ||
+                    !["active", "menunggu"].includes(report.status.toLowerCase().trim()) ||
+                    typeof report.created_at !== "number" ||
+                    !Number.isSafeInteger(report.created_at) ||
+                    report.created_at !== alert.report_created_at
+                ) {
+                    continue;
+                }
+
+                seenUnhandled24HourAlertIds.add(alertKey);
+                markUnhandled24HourAlertAsSeen(alertKey);
+                showUnhandled24HourToast({
+                    id: alertKey,
+                    reportId: alert.report_id,
+                    reportCreatedAt: report.created_at,
+                });
+            } catch (error) {
+                console.error(
+                    `Gagal memvalidasi alert 24 jam ${alertKey}. Periksa akses Firebase ke public_panics/${alert.report_id}; aturan Firebase mungkin menolak pembacaan.`,
+                    error,
+                );
+            } finally {
+                pendingUnhandled24HourAlertIds.delete(alertKey);
+            }
+        }
+    }, (error) => {
+        console.error(
+            "Listener alert 24 jam gagal membaca system_settings/unhandled_24h_alerts. Periksa akses Firebase; aturan Firebase mungkin menolak pembacaan.",
+            error,
+        );
     });
 
     // 8. Realtime Listener: DB2 (reports)
@@ -403,12 +776,27 @@ import {
             const rawTime = rVal.timestamp || rVal.created_at;
             const ts = parseTimestamp(rawTime, rVal);
             const status = String(rVal.status || "").toLowerCase().trim();
+            const targetUrl = role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.recapPublic || "/recap-public");
 
-            if (status === "selesai" || status === "completed" || status === "done") {
+            const isResolved = status === "selesai" || status === "completed" || status === "done" || status === "diproses" || status === "proses";
+            if (isResolved) {
+                unhandledReportsRegistry.delete(reportKey);
                 seenAlertIds.add(reportKey);
                 markAlertAsSeen(reportKey);
                 return;
             }
+
+            unhandledReportsRegistry.set(reportKey, {
+                id: reportKey,
+                source: "public",
+                type: rVal.device || "Laporan Publik",
+                senderName: rVal.user_name || rVal.name || "Pengguna Publik",
+                phone: rVal.phone || rVal.telepon || "-",
+                location: rVal.location || rVal.address || "Area Publik",
+                note: rVal.description || rVal.note || rVal.keterangan || "-",
+                time: ts,
+                targetUrl: targetUrl
+            });
 
             if (seenAlertIds.has(reportKey)) return;
 
@@ -430,7 +818,7 @@ import {
                 location: rVal.location || rVal.address || "Area Publik",
                 note: rVal.description || rVal.note || rVal.keterangan || "-",
                 time: ts,
-                targetUrl: role === "petugas" ? (window.appUrls?.petugasDashboard || "/petugas/dashboard") : (window.appUrls?.recapPublic || "/recap-public")
+                targetUrl: targetUrl
             });
         });
     }, (err) => {
@@ -448,7 +836,6 @@ import {
                 if (devVal.active !== true) return;
 
                 const assignedPanicId = devVal.assigned_panic_id || "";
-                // If paired with a panic report, public_panics listener will handle the rich info
                 if (assignedPanicId) return;
 
                 const channelKey = `hw_${zoneName}_${devKey}_${devVal.last_update || "act"}`;
@@ -480,6 +867,29 @@ import {
         });
     }, (err) => {
         console.warn("panicChannels notification listener error:", err);
+    });
+
+    // 10. Periodic SLA Overdue Escalation Checker (Anti-Spam & Dedicated Tone)
+    function checkOverdueReports() {
+        const slaMinutes = getSlaThresholdMinutes();
+        unhandledReportsRegistry.forEach((report, key) => {
+            const sla = evaluateReportSla(report.time, slaMinutes);
+            if (sla.isOverdue) {
+                if (!seenOverdueAlertIds.has(key)) {
+                    seenOverdueAlertIds.add(key);
+                    markOverdueAlertAsSeen(key);
+                    showOverdueEscalationToast(report, sla);
+                }
+            }
+        });
+    }
+
+    // Jalankan pemeriksaan keterlambatan setiap 8 detik
+    setInterval(checkOverdueReports, 8000);
+
+    // Sinkronkan ulang jika batas SLA diubah oleh admin/petugas
+    window.addEventListener("panic-sla-changed", () => {
+        checkOverdueReports();
     });
 
 })();

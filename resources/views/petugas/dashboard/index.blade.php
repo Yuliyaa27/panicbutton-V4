@@ -83,10 +83,59 @@
             </div>
         </div>
 
+        {{-- Card 4: Laporan Terlambat (SLA Response Warning) --}}
+        <div class="stat-card stat-card-overdue">
+            <div class="stat-card-header">
+                <div class="stat-icon stat-icon-overdue">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <span class="stat-badge stat-badge-overdue" id="overdueBadgeWrapper">
+                    <span class="pulse-dot" style="background:#dc2626;"></span>
+                    <span>SLA Alert</span>
+                </span>
+            </div>
+            <div class="stat-card-body">
+                <span class="stat-label">Laporan Terlambat</span>
+                <strong class="stat-count" id="overdueReportsCount" style="color: #dc2626;">0</strong>
+                <span class="stat-desc">Belum ditangani &gt; batas waktu respons</span>
+            </div>
+        </div>
+
     </section>
 
+    {{-- KONTROL FILTER & SLA RESPON --}}
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: -6px;">
+        <div class="filter-pill-group" id="petugasFilterPillGroup" style="margin-bottom: 0;">
+            <button type="button" class="filter-pill-btn active" data-filter="all">
+                <i class="fa-solid fa-list-ul"></i>
+                <span>Semua Laporan</span>
+            </button>
+            <button type="button" class="filter-pill-btn" data-filter="waiting">
+                <i class="fa-solid fa-clock"></i>
+                <span>Menunggu</span>
+            </button>
+            <button type="button" class="filter-pill-btn" data-filter="process">
+                <i class="fa-solid fa-person-running"></i>
+                <span>Diproses</span>
+            </button>
+            <button type="button" class="filter-pill-btn filter-overdue" data-filter="overdue">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <span>🚨 Terlambat (<span id="overdueFilterBadgeCount">0</span>)</span>
+            </button>
+        </div>
+
+        {{-- SLA Threshold Display --}}
+        <div class="sla-header-control">
+            <span class="sla-label">
+                <i class="fa-solid fa-hourglass-half" style="color: #f59e0b;"></i>
+                <span>Batas Respons (SLA):</span>
+            </span>
+            <strong id="petugasSlaThresholdText">5 Menit</strong>
+        </div>
+    </div>
+
     {{-- 3. LIVE MONITOR SECTIONS --}}
-    
+
     {{-- A. Laporan Terkini Panic Button Perumahan --}}
     <section class="dashboard-card status-panic-section">
         <div class="card-header">
@@ -202,9 +251,9 @@
                     <label for="dashOfficerNote" class="form-label-bold">
                         <i class="fa-regular fa-comment-dots"></i> Catatan Petugas (Opsional)
                     </label>
-                    <textarea 
-                        id="dashOfficerNote" 
-                        rows="2" 
+                    <textarea
+                        id="dashOfficerNote"
+                        rows="2"
                         class="custom-textarea-control"
                         placeholder="Contoh: Petugas posko telah mengonfirmasi dan bergerak ke lokasi..."
                     ></textarea>

@@ -21,14 +21,29 @@
             <h2>Selamat Datang, {{ session('web_user_name', 'Administrator') }}!</h2>
             <p>Pantau status perangkat darurat, data perumahan, sinyal alarm, dan riwayat laporan secara realtime.</p>
         </div>
-        <div class="welcome-actions">
+        <div class="welcome-actions" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div class="sla-header-badge" title="Batas waktu respons sebelum peringatan otomatis terpicu">
+                <i class="fa-solid fa-stopwatch" style="color:var(--dash-primary-light);"></i>
+                <span>Batas Respons SLA: <strong id="adminSlaTargetText">5 Menit</strong></span>
+            </div>
+            <label class="sla-header-badge" for="adminSlaThresholdSelect">
+                <span>Ubah batas:</span>
+                <select id="adminSlaThresholdSelect" aria-label="Batas waktu respons dalam menit">
+                    <option value="1">1 menit</option>
+                    <option value="3">3 menit</option>
+                    <option value="5">5 menit</option>
+                    <option value="10">10 menit</option>
+                    <option value="15">15 menit</option>
+                    <option value="30">30 menit</option>
+                </select>
+            </label>
             <a href="{{ route('monitoring-iot') }}" class="btn-hero-action">
                 <span>Monitoring Device</span>
             </a>
         </div>
     </section>
 
-    {{-- 2. STATISTIK UTAMA (TOP 3 STAT CARDS) --}}
+    {{-- 2. STATISTIK UTAMA (TOP 4 STAT CARDS) --}}
     <section class="dashboard-stats">
 
         {{-- Card 1: Status Panic Buzzer --}}
@@ -83,10 +98,28 @@
             </div>
         </div>
 
+        {{-- Card 4: Laporan Terlambat (SLA) --}}
+        <div class="stat-card stat-card-overdue" id="adminOverdueCard">
+            <div class="stat-card-header">
+                <div class="stat-icon stat-icon-overdue">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <span class="stat-badge-overdue" id="adminOverdueBadge">
+                    <span class="pulse-dot-red-alarm"></span>
+                    <span>SLA Siaga</span>
+                </span>
+            </div>
+            <div class="stat-card-body">
+                <span class="stat-label">Laporan Belum Ditangani (Overdue)</span>
+                <strong class="stat-count" id="adminOverdueReportsCount">0</strong>
+                <span class="stat-desc" id="adminOverdueSlaDesc">Melewati batas waktu respons (&gt; 5 Menit)</span>
+            </div>
+        </div>
+
     </section>
 
     {{-- 3. LIVE MONITOR SECTIONS --}}
-    
+
     {{-- A. Peringatan Darurat Perumahan --}}
     <section class="dashboard-card status-panic-section">
         <div class="card-header">

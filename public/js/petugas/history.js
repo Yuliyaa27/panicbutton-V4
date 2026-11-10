@@ -6,16 +6,24 @@ import {
     update,
     query,
     limitToLast,
-    get
+    get,
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import {
+    getSlaThresholdMinutes,
+    getSlaThresholdMs,
+} from "../shared/sla-config.js";
 
 document.addEventListener("DOMContentLoaded", () => {
     /* =========================================================
        1. DOM ELEMENTS
     ========================================================= */
     // Kanban Containers
-    const waitingCardsContainer = document.getElementById("waitingCardsContainer");
-    const processCardsContainer = document.getElementById("processCardsContainer");
+    const waitingCardsContainer = document.getElementById(
+        "waitingCardsContainer",
+    );
+    const processCardsContainer = document.getElementById(
+        "processCardsContainer",
+    );
     const doneCardsContainer = document.getElementById("doneCardsContainer");
 
     // Counters
@@ -30,11 +38,15 @@ document.addEventListener("DOMContentLoaded", () => {
     // Modal Detail & Status Update
     const detailReportModal = document.getElementById("detailReportModal");
     const btnCloseDetailModal = document.getElementById("btnCloseDetailModal");
-    const btnCancelDetailModal = document.getElementById("btnCancelDetailModal");
+    const btnCancelDetailModal = document.getElementById(
+        "btnCancelDetailModal",
+    );
     const btnSaveStatusChange = document.getElementById("btnSaveStatusChange");
     const modalReportId = document.getElementById("modalReportId");
     const modalReportSource = document.getElementById("modalReportSource");
-    const modalReportPerumahanKey = document.getElementById("modalReportPerumahanKey");
+    const modalReportPerumahanKey = document.getElementById(
+        "modalReportPerumahanKey",
+    );
     const modalReportDbTable = document.getElementById("modalReportDbTable");
     const modalDetailContent = document.getElementById("modalDetailContent");
     const officerResponseNote = document.getElementById("officerResponseNote");
@@ -55,7 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const STATUS = {
         MENUNGGU: "Menunggu",
         DIPROSES: "Diproses",
-        SELESAI: "Selesai"
+        SELESAI: "Selesai",
     };
 
     let daftarPerumahanDict = {};
@@ -71,27 +83,50 @@ document.addEventListener("DOMContentLoaded", () => {
     ========================================================= */
     function escapeHtml(text) {
         if (text === null || text === undefined) return "";
-        return String(text).replace(/[&<>"']/g, (m) => ({
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#039;"
-        })[m]);
+        return String(text).replace(
+            /[&<>"']/g,
+            (m) =>
+                ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    '"': "&quot;",
+                    "'": "&#039;",
+                })[m],
+        );
     }
 
     function normalizeStatus(status) {
-        const s = String(status || "").toLowerCase().trim();
+        const s = String(status || "")
+            .toLowerCase()
+            .trim();
 
-        if (s === "completed" || s === "selesai" || s === "done" || s === "tuntas") {
+        if (
+            s === "completed" ||
+            s === "selesai" ||
+            s === "done" ||
+            s === "tuntas"
+        ) {
             return STATUS.SELESAI;
         }
 
-        if (s === "diproses" || s === "proses" || s === "process" || s === "processing" || s === "handling") {
+        if (
+            s === "diproses" ||
+            s === "proses" ||
+            s === "process" ||
+            s === "processing" ||
+            s === "handling"
+        ) {
             return STATUS.DIPROSES;
         }
 
-        if (s === "active" || s === "aktif" || s === "menunggu" || s === "waiting" || s === "") {
+        if (
+            s === "active" ||
+            s === "aktif" ||
+            s === "menunggu" ||
+            s === "waiting" ||
+            s === ""
+        ) {
             return STATUS.MENUNGGU;
         }
 
@@ -107,19 +142,27 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function getReportUserId(report) {
         if (!report) return null;
-        if (report.user_id != null && report.user_id !== "") return String(report.user_id);
-        if (report.userId != null && report.userId !== "") return String(report.userId);
+        if (report.user_id != null && report.user_id !== "")
+            return String(report.user_id);
+        if (report.userId != null && report.userId !== "")
+            return String(report.userId);
         if (report.uid != null && report.uid !== "") return String(report.uid);
-        if (report.user && report.user.id != null) return String(report.user.id);
-        if (report.user && report.user.user_id != null) return String(report.user.user_id);
-        if (report.sender && report.sender.id != null) return String(report.sender.id);
-        if (report.pelapor && report.pelapor.id != null) return String(report.pelapor.id);
+        if (report.user && report.user.id != null)
+            return String(report.user.id);
+        if (report.user && report.user.user_id != null)
+            return String(report.user.user_id);
+        if (report.sender && report.sender.id != null)
+            return String(report.sender.id);
+        if (report.pelapor && report.pelapor.id != null)
+            return String(report.pelapor.id);
         return null;
     }
 
     function getTimestampFromFirebaseId(id) {
-        if (typeof id !== "string" || !id.startsWith("-") || id.length < 8) return 0;
-        const PUSH_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+        if (typeof id !== "string" || !id.startsWith("-") || id.length < 8)
+            return 0;
+        const PUSH_CHARS =
+            "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
         let timestamp = 0;
         for (let i = 1; i < 9; i++) {
             const c = id.charAt(i);
@@ -127,13 +170,15 @@ document.addEventListener("DOMContentLoaded", () => {
             if (val === -1) return 0;
             timestamp = timestamp * 64 + val;
         }
-        return timestamp > 1577836800000 && timestamp < 2524608000000 ? timestamp : 0;
+        return timestamp > 1577836800000 && timestamp < 2524608000000
+            ? timestamp
+            : 0;
     }
 
     function parseTimestamp(rawTime, item = {}, reportId = "") {
         if (!rawTime && rawTime !== 0) {
             const fromId = getTimestampFromFirebaseId(reportId || item.id);
-            return fromId > 0 ? fromId : Date.now();
+            return fromId;
         }
 
         if (typeof rawTime === "number") {
@@ -151,24 +196,31 @@ document.addEventListener("DOMContentLoaded", () => {
         const parsedDate = new Date(candidateStr);
         if (!isNaN(parsedDate.getTime())) return parsedDate.getTime();
 
-        const matchIndo = candidateStr.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})(?:\s+(?:waktu|pukul)?\s*(\d{2}:\d{2}(?::\d{2})?))?$/i);
+        const matchIndo = candidateStr.match(
+            /^(\d{2})[\/\-](\d{2})[\/\-](\d{4})(?:\s+(?:waktu|pukul)?\s*(\d{2}:\d{2}(?::\d{2})?))?$/i,
+        );
         if (matchIndo) {
             const timePart = matchIndo[4] || "00:00:00";
-            const d = new Date(`${matchIndo[3]}-${matchIndo[2]}-${matchIndo[1]}T${timePart}`);
+            const d = new Date(
+                `${matchIndo[3]}-${matchIndo[2]}-${matchIndo[1]}T${timePart}`,
+            );
             if (!isNaN(d.getTime())) return d.getTime();
         }
 
-        const idToTest = reportId || item.id || (typeof rawTime === "string" ? rawTime : "");
+        const idToTest =
+            reportId || item.id || (typeof rawTime === "string" ? rawTime : "");
         const idTs = getTimestampFromFirebaseId(idToTest);
         if (idTs > 0) return idTs;
 
-        return Date.now();
+        return 0;
     }
 
     function formatReportTime(time) {
         if (!time) return "-";
         const numeric = Number(time);
-        const date = Number.isFinite(numeric) ? new Date(numeric) : new Date(time);
+        const date = Number.isFinite(numeric)
+            ? new Date(numeric)
+            : new Date(time);
         if (isNaN(date.getTime())) return String(time);
 
         return date.toLocaleString("id-ID", {
@@ -176,13 +228,13 @@ document.addEventListener("DOMContentLoaded", () => {
             month: "short",
             year: "numeric",
             hour: "2-digit",
-            minute: "2-digit"
+            minute: "2-digit",
         });
     }
 
     function deduplicateReports(reports) {
         const reportMap = new Map();
-        reports.forEach(report => {
+        reports.forEach((report) => {
             let key = report.id;
             if (report.source === "perumahan" && report.perumahanKey) {
                 key = `${report.perumahanKey}_${report.id}`;
@@ -213,144 +265,230 @@ document.addEventListener("DOMContentLoaded", () => {
     ========================================================= */
     // DB1: Daftar Perumahan
     const daftarRef = ref(db1, "daftar_perumahan");
-    onValue(daftarRef, (snapshot) => {
-        daftarPerumahanDict = snapshot.val() || {};
-        const clusterKeys = Object.keys(daftarPerumahanDict);
+    onValue(
+        daftarRef,
+        (snapshot) => {
+            daftarPerumahanDict = snapshot.val() || {};
+            const clusterKeys = Object.keys(daftarPerumahanDict);
 
-        clusterKeys.forEach(pKey => {
-            if (activeClusterListeners.has(pKey)) return;
-            activeClusterListeners.add(pKey);
+            clusterKeys.forEach((pKey) => {
+                if (activeClusterListeners.has(pKey)) return;
+                activeClusterListeners.add(pKey);
 
-            const pName = daftarPerumahanDict[pKey] || pKey;
-            const monitorQuery = query(ref(db1, `perumahan/${pKey}/monitor`), limitToLast(80));
+                const pName = daftarPerumahanDict[pKey] || pKey;
+                const monitorQuery = query(
+                    ref(db1, `perumahan/${pKey}/monitor`),
+                    limitToLast(80),
+                );
 
-            onValue(monitorQuery, (mSnap) => {
-                const monitorData = mSnap.val() || {};
-                const clusterReports = [];
+                onValue(
+                    monitorQuery,
+                    (mSnap) => {
+                        const monitorData = mSnap.val() || {};
+                        const clusterReports = [];
 
-                Object.entries(monitorData).forEach(([mId, mVal]) => {
-                    if (!mVal || typeof mVal !== "object") return;
-                    const rawTime = mVal.time || mVal.waktu || mVal.timestamp || mVal.created_at || "-";
-                    const ts = parseTimestamp(rawTime, mVal, mId);
+                        Object.entries(monitorData).forEach(([mId, mVal]) => {
+                            if (!mVal || typeof mVal !== "object") return;
+                            const rawTime =
+                                mVal.time ||
+                                mVal.waktu ||
+                                mVal.timestamp ||
+                                mVal.created_at ||
+                                "-";
+                            const ts = parseTimestamp(rawTime, mVal, mId);
 
-                    clusterReports.push({
-                        id: mId,
-                        source: "perumahan",
-                        dbTable: "monitor",
-                        perumahanKey: pKey,
-                        perumahanName: pName,
-                        userName: mVal.name || mVal.nama || mVal.username || mVal.userName || "Warga Perumahan",
-                        userPhone: mVal.phone || mVal.phoneNumber || mVal.telepon || mVal.no_hp || "-",
-                        location: mVal.houseNumber ? `Rumah No. ${mVal.houseNumber} (${pName})` : pName,
-                        houseNumber: mVal.houseNumber || mVal.no_rumah || mVal.house_number || "-",
-                        time: ts,
-                        status: normalizeStatus(mVal.status),
-                        note: mVal.message || mVal.pesan || mVal.description || mVal.keterangan || mVal.note || "-",
-                        officerNote: mVal.officer_note || mVal.response_note || "",
-                        device: mVal.device || mVal.buzzer_name || "Sensor Panic Perumahan",
-                        latitude: mVal.latitude || mVal.lat || null,
-                        longitude: mVal.longitude || mVal.lng || null
-                    });
-                });
+                            clusterReports.push({
+                                id: mId,
+                                source: "perumahan",
+                                dbTable: "monitor",
+                                perumahanKey: pKey,
+                                perumahanName: pName,
+                                userName:
+                                    mVal.name ||
+                                    mVal.nama ||
+                                    mVal.username ||
+                                    mVal.userName ||
+                                    "Warga Perumahan",
+                                userPhone:
+                                    mVal.phone ||
+                                    mVal.phoneNumber ||
+                                    mVal.telepon ||
+                                    mVal.no_hp ||
+                                    "-",
+                                location: mVal.houseNumber
+                                    ? `Rumah No. ${mVal.houseNumber} (${pName})`
+                                    : pName,
+                                houseNumber:
+                                    mVal.houseNumber ||
+                                    mVal.no_rumah ||
+                                    mVal.house_number ||
+                                    "-",
+                                time: ts,
+                                status: normalizeStatus(mVal.status),
+                                handledAt: mVal.handled_at || null,
+                                responseDurationSeconds:
+                                    mVal.response_duration_seconds || null,
+                                slaMet:
+                                    mVal.sla_met !== undefined
+                                        ? mVal.sla_met
+                                        : null,
+                                note:
+                                    mVal.message ||
+                                    mVal.pesan ||
+                                    mVal.description ||
+                                    mVal.keterangan ||
+                                    mVal.note ||
+                                    "-",
+                                officerNote:
+                                    mVal.officer_note ||
+                                    mVal.response_note ||
+                                    "",
+                                device:
+                                    mVal.device ||
+                                    mVal.buzzer_name ||
+                                    "Sensor Panic Perumahan",
+                                latitude: mVal.latitude || mVal.lat || null,
+                                longitude: mVal.longitude || mVal.lng || null,
+                            });
+                        });
 
-                housingReportsMap.set(pKey, clusterReports);
-                scheduleBatchFilter();
-            }, (err) => {
-                console.warn(`DB1 cluster monitor ${pKey} error:`, err);
+                        housingReportsMap.set(pKey, clusterReports);
+                        scheduleBatchFilter();
+                    },
+                    (err) => {
+                        console.warn(`DB1 cluster monitor ${pKey} error:`, err);
+                    },
+                );
             });
-        });
 
-        scheduleBatchFilter();
-    }, (err) => {
-        console.error("DB1 daftar_perumahan error:", err);
-    });
+            scheduleBatchFilter();
+        },
+        (err) => {
+            console.error("DB1 daftar_perumahan error:", err);
+        },
+    );
 
     // DB2: Public Panics (Targeted limitToLast 80)
     const publicPanicsQuery = query(ref(db2, "public_panics"), limitToLast(80));
-    onValue(publicPanicsQuery, (snapshot) => {
-        const data = snapshot.val() || {};
-        rawPublicPanics = Object.entries(data).map(([rId, rVal]) => {
-            const rawTime = rVal.created_at || rVal.timestamp || Date.now();
-            const ts = parseTimestamp(rawTime, rVal, rId);
-            const reportUserId = getReportUserId(rVal);
-            const hasUserId = reportUserId !== null;
+    onValue(
+        publicPanicsQuery,
+        (snapshot) => {
+            const data = snapshot.val() || {};
+            rawPublicPanics = Object.entries(data).map(([rId, rVal]) => {
+                const rawTime = rVal.created_at || rVal.timestamp || "-";
+                const ts = parseTimestamp(rawTime, rVal, rId);
+                const reportUserId = getReportUserId(rVal);
+                const hasUserId = reportUserId !== null;
 
-            return {
-                id: rId,
-                source: "public",
-                dbTable: "public_panics",
-                perumahanKey: "",
-                perumahanName: "Area Publik",
-                userName: hasUserId
-                    ? (rVal.senderName || rVal.name || rVal.user_name || "Warga Publik")
-                    : "🟡 Tanpa Login (Publik)",
-                userPhone: rVal.phone || rVal.telepon || "-",
-                location: rVal.address || rVal.lokasi || (rVal.latitude && rVal.longitude ? `${rVal.latitude}, ${rVal.longitude}` : "Area Publik"),
-                houseNumber: "-",
-                time: ts,
-                status: normalizeStatus(rVal.status),
-                note: rVal.description || rVal.note || rVal.keterangan || "-",
-                officerNote: rVal.officer_note || rVal.response_note || "",
-                device: rVal.assigned_device || rVal.device || "IoT Panic Device",
-                latitude: rVal.latitude || null,
-                longitude: rVal.longitude || null,
-                locationUrl: rVal.locationUrl || null,
-                hasUserId: hasUserId
-            };
-        });
+                return {
+                    id: rId,
+                    source: "public",
+                    dbTable: "public_panics",
+                    perumahanKey: "",
+                    perumahanName: "Area Publik",
+                    userName: hasUserId
+                        ? rVal.senderName ||
+                          rVal.name ||
+                          rVal.user_name ||
+                          "Warga Publik"
+                        : "🟡 Tanpa Login (Publik)",
+                    userPhone: rVal.phone || rVal.telepon || "-",
+                    location:
+                        rVal.address ||
+                        rVal.lokasi ||
+                        (rVal.latitude && rVal.longitude
+                            ? `${rVal.latitude}, ${rVal.longitude}`
+                            : "Area Publik"),
+                    houseNumber: "-",
+                    time: ts,
+                    status: normalizeStatus(rVal.status),
+                    handledAt: rVal.handled_at || null,
+                    responseDurationSeconds:
+                        rVal.response_duration_seconds || null,
+                    slaMet: rVal.sla_met !== undefined ? rVal.sla_met : null,
+                    note:
+                        rVal.description || rVal.note || rVal.keterangan || "-",
+                    officerNote: rVal.officer_note || rVal.response_note || "",
+                    device:
+                        rVal.assigned_device ||
+                        rVal.device ||
+                        "IoT Panic Device",
+                    latitude: rVal.latitude || null,
+                    longitude: rVal.longitude || null,
+                    locationUrl: rVal.locationUrl || null,
+                    hasUserId: hasUserId,
+                };
+            });
 
-        scheduleBatchFilter();
-    }, (err) => {
-        console.error("DB2 load public_panics error:", err);
-    });
+            scheduleBatchFilter();
+        },
+        (err) => {
+            console.error("DB2 load public_panics error:", err);
+        },
+    );
 
     // DB2: Public Reports (Targeted limitToLast 80)
     const publicReportsQuery = query(ref(db2, "reports"), limitToLast(80));
-    onValue(publicReportsQuery, (snapshot) => {
-        const data = snapshot.val() || {};
-        rawPublicReports = Object.entries(data).map(([rId, rVal]) => {
-            const rawTime = rVal.timestamp || rVal.created_at || Date.now();
-            const ts = parseTimestamp(rawTime, rVal, rId);
-            const reportUserId = getReportUserId(rVal);
-            const hasUserId = reportUserId !== null;
+    onValue(
+        publicReportsQuery,
+        (snapshot) => {
+            const data = snapshot.val() || {};
+            rawPublicReports = Object.entries(data).map(([rId, rVal]) => {
+                const rawTime = rVal.timestamp || rVal.created_at || "-";
+                const ts = parseTimestamp(rawTime, rVal, rId);
+                const reportUserId = getReportUserId(rVal);
+                const hasUserId = reportUserId !== null;
 
-            return {
-                id: rId,
-                source: "public",
-                dbTable: "reports",
-                perumahanKey: "",
-                perumahanName: "Area Publik",
-                userName: hasUserId
-                    ? (rVal.user_name || rVal.name || "Pengguna Publik")
-                    : "🟡 Tanpa Login (Publik)",
-                userPhone: rVal.phone || rVal.telepon || "-",
-                location: rVal.location || rVal.address || "Area Publik",
-                houseNumber: "-",
-                time: ts,
-                status: normalizeStatus(rVal.status),
-                note: rVal.description || rVal.note || rVal.keterangan || "-",
-                officerNote: rVal.officer_note || rVal.response_note || "",
-                device: rVal.device || "Aplikasi Publik",
-                latitude: rVal.latitude || null,
-                longitude: rVal.longitude || null,
-                locationUrl: rVal.locationUrl || null,
-                hasUserId: hasUserId
-            };
-        });
+                return {
+                    id: rId,
+                    source: "public",
+                    dbTable: "reports",
+                    perumahanKey: "",
+                    perumahanName: "Area Publik",
+                    userName: hasUserId
+                        ? rVal.user_name || rVal.name || "Pengguna Publik"
+                        : "🟡 Tanpa Login (Publik)",
+                    userPhone: rVal.phone || rVal.telepon || "-",
+                    location: rVal.location || rVal.address || "Area Publik",
+                    houseNumber: "-",
+                    time: ts,
+                    status: normalizeStatus(rVal.status),
+                    handledAt: rVal.handled_at || null,
+                    responseDurationSeconds:
+                        rVal.response_duration_seconds || null,
+                    slaMet: rVal.sla_met !== undefined ? rVal.sla_met : null,
+                    note:
+                        rVal.description || rVal.note || rVal.keterangan || "-",
+                    officerNote: rVal.officer_note || rVal.response_note || "",
+                    device: rVal.device || "Aplikasi Publik",
+                    latitude: rVal.latitude || null,
+                    longitude: rVal.longitude || null,
+                    locationUrl: rVal.locationUrl || null,
+                    hasUserId: hasUserId,
+                };
+            });
 
-        scheduleBatchFilter();
-    }, (err) => {
-        console.error("DB2 load reports error:", err);
-    });
+            scheduleBatchFilter();
+        },
+        (err) => {
+            console.error("DB2 load reports error:", err);
+        },
+    );
 
     /* =========================================================
        5. DATA AGGREGATION & RENDERING
     ========================================================= */
     function mergeAndRenderReports() {
         const flattenedHousing = [];
-        housingReportsMap.forEach(reports => flattenedHousing.push(...reports));
+        housingReportsMap.forEach((reports) =>
+            flattenedHousing.push(...reports),
+        );
 
-        allReports = deduplicateReports([...flattenedHousing, ...rawPublicPanics, ...rawPublicReports]);
+        allReports = deduplicateReports([
+            ...flattenedHousing,
+            ...rawPublicPanics,
+            ...rawPublicReports,
+        ]);
 
         // Sort desc berdasarkan waktu (terbaru di atas)
         allReports.sort((a, b) => (b.time || 0) - (a.time || 0));
@@ -359,14 +497,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function filterAndRenderBoard() {
-        const keyword = (searchReportsInput ? searchReportsInput.value : "").trim().toLowerCase();
+        const keyword = (searchReportsInput ? searchReportsInput.value : "")
+            .trim()
+            .toLowerCase();
         const category = categoryFilter ? categoryFilter.value : "all";
 
         const waitingList = [];
         const processList = [];
         const doneList = [];
 
-        allReports.forEach(report => {
+        allReports.forEach((report) => {
             // Filter Kategori
             if (category !== "all" && report.source !== category) {
                 return;
@@ -374,12 +514,28 @@ document.addEventListener("DOMContentLoaded", () => {
 
             // Filter Kata Kunci
             if (keyword) {
-                const matchUser = (report.userName || "").toLowerCase().includes(keyword);
-                const matchLoc = (report.location || "").toLowerCase().includes(keyword);
-                const matchNote = (report.note || "").toLowerCase().includes(keyword);
-                const matchPName = (report.perumahanName || "").toLowerCase().includes(keyword);
-                const matchDevice = (report.device || "").toLowerCase().includes(keyword);
-                if (!matchUser && !matchLoc && !matchNote && !matchPName && !matchDevice) {
+                const matchUser = (report.userName || "")
+                    .toLowerCase()
+                    .includes(keyword);
+                const matchLoc = (report.location || "")
+                    .toLowerCase()
+                    .includes(keyword);
+                const matchNote = (report.note || "")
+                    .toLowerCase()
+                    .includes(keyword);
+                const matchPName = (report.perumahanName || "")
+                    .toLowerCase()
+                    .includes(keyword);
+                const matchDevice = (report.device || "")
+                    .toLowerCase()
+                    .includes(keyword);
+                if (
+                    !matchUser &&
+                    !matchLoc &&
+                    !matchNote &&
+                    !matchPName &&
+                    !matchDevice
+                ) {
                     return;
                 }
             }
@@ -409,17 +565,28 @@ document.addEventListener("DOMContentLoaded", () => {
         renderColumn(doneCardsContainer, doneList, STATUS.SELESAI);
 
         // Auto-open modal if targeted from URL (e.g. from Dashboard)
-        if (!initialReportModalOpened && targetReportIdParam && allReports.length > 0) {
-            const target = allReports.find(r => r.id === targetReportIdParam);
+        if (
+            !initialReportModalOpened &&
+            targetReportIdParam &&
+            allReports.length > 0
+        ) {
+            const target = allReports.find((r) => r.id === targetReportIdParam);
             if (target) {
                 initialReportModalOpened = true;
                 setTimeout(() => {
                     window.openDetailReportModal(targetReportIdParam);
-                    const el = document.getElementById("report_card_" + targetReportIdParam);
+                    const el = document.getElementById(
+                        "report_card_" + targetReportIdParam,
+                    );
                     if (el) {
-                        el.scrollIntoView({ behavior: "smooth", block: "center" });
+                        el.scrollIntoView({
+                            behavior: "smooth",
+                            block: "center",
+                        });
                         el.style.boxShadow = "0 0 0 3px #2563eb";
-                        setTimeout(() => { el.style.boxShadow = ""; }, 3000);
+                        setTimeout(() => {
+                            el.style.boxShadow = "";
+                        }, 3000);
                     }
                 }, 200);
             }
@@ -453,12 +620,13 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        container.innerHTML = items.map(report => {
-            const formattedTime = formatReportTime(report.time);
-            let advanceButtonHtml = "";
+        container.innerHTML = items
+            .map((report) => {
+                const formattedTime = formatReportTime(report.time);
+                let advanceButtonHtml = "";
 
-            if (columnStatus === STATUS.MENUNGGU) {
-                advanceButtonHtml = `
+                if (columnStatus === STATUS.MENUNGGU) {
+                    advanceButtonHtml = `
                     <button
                         type="button"
                         class="btn-card-advance btn-advance-process"
@@ -468,8 +636,8 @@ document.addEventListener("DOMContentLoaded", () => {
                         <span>Proses Sekarang</span>
                     </button>
                 `;
-            } else if (columnStatus === STATUS.DIPROSES) {
-                advanceButtonHtml = `
+                } else if (columnStatus === STATUS.DIPROSES) {
+                    advanceButtonHtml = `
                     <button
                         type="button"
                         class="btn-card-advance btn-advance-done"
@@ -479,14 +647,14 @@ document.addEventListener("DOMContentLoaded", () => {
                         <span>Tandai Selesai</span>
                     </button>
                 `;
-            }
+                }
 
-            return `
-                <div class="report-card ${columnStatus === STATUS.MENUNGGU ? 'is-urgent' : ''}" id="report_card_${escapeHtml(report.id)}">
+                return `
+                <div class="report-card ${columnStatus === STATUS.MENUNGGU ? "is-urgent" : ""}" id="report_card_${escapeHtml(report.id)}">
                     <div class="report-card-header">
-                        <span class="category-tag ${report.source === 'perumahan' ? 'perumahan' : 'public'}">
-                            <i class="${report.source === 'perumahan' ? 'fa-solid fa-building-shield' : 'fa-solid fa-tower-cell'}"></i>
-                            ${report.source === 'perumahan' ? 'Perumahan' : 'Public'}
+                        <span class="category-tag ${report.source === "perumahan" ? "perumahan" : "public"}">
+                            <i class="${report.source === "perumahan" ? "fa-solid fa-building-shield" : "fa-solid fa-tower-cell"}"></i>
+                            ${report.source === "perumahan" ? "Perumahan" : "Public"}
                         </span>
                         <span class="report-card-time">
                             <i class="fa-regular fa-clock"></i>
@@ -505,12 +673,16 @@ document.addEventListener("DOMContentLoaded", () => {
                             ${escapeHtml(report.location)}
                         </span>
 
-                        ${report.note && report.note !== "-" ? `
+                        ${
+                            report.note && report.note !== "-"
+                                ? `
                             <div class="report-note-box">
                                 <i class="fa-regular fa-comment-dots"></i>
                                 ${escapeHtml(report.note)}
                             </div>
-                        ` : ""}
+                        `
+                                : ""
+                        }
                     </div>
 
                     <div class="report-card-actions">
@@ -526,7 +698,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     </div>
                 </div>
             `;
-        }).join("");
+            })
+            .join("");
     }
 
     /* =========================================================
@@ -539,14 +712,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function getSelectedRadioStatus() {
-        const checked = document.querySelector('input[name="radioStatus"]:checked');
+        const checked = document.querySelector(
+            'input[name="radioStatus"]:checked',
+        );
         if (!checked) return STATUS.MENUNGGU;
         return normalizeStatus(checked.value);
     }
 
     function setModalStatusRadio(statusVal) {
         const normalized = normalizeStatus(statusVal);
-        radioStatusCards.forEach(card => {
+        radioStatusCards.forEach((card) => {
             const cardValue = card.getAttribute("data-val");
             const normalizedCardValue = normalizeStatus(cardValue);
             const radio = card.querySelector("input[type='radio']");
@@ -564,8 +739,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Modal close listeners
-    if (btnCloseDetailModal) btnCloseDetailModal.addEventListener("click", closeModal);
-    if (btnCancelDetailModal) btnCancelDetailModal.addEventListener("click", closeModal);
+    if (btnCloseDetailModal)
+        btnCloseDetailModal.addEventListener("click", closeModal);
+    if (btnCancelDetailModal)
+        btnCancelDetailModal.addEventListener("click", closeModal);
     if (detailReportModal) {
         detailReportModal.addEventListener("click", (e) => {
             if (e.target === detailReportModal) closeModal();
@@ -573,9 +750,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Radio button click styling
-    radioStatusCards.forEach(card => {
+    radioStatusCards.forEach((card) => {
         card.addEventListener("click", () => {
-            radioStatusCards.forEach(c => {
+            radioStatusCards.forEach((c) => {
                 c.classList.remove("active-selected");
                 c.classList.remove("active");
             });
@@ -587,14 +764,17 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     window.openDetailReportModal = function (reportId) {
-        const report = allReports.find(r => r.id === reportId);
+        const report = allReports.find((r) => r.id === reportId);
         if (!report || !detailReportModal || !modalDetailContent) return;
 
         if (modalReportId) modalReportId.value = report.id;
         if (modalReportSource) modalReportSource.value = report.source;
-        if (modalReportPerumahanKey) modalReportPerumahanKey.value = report.perumahanKey || "";
-        if (modalReportDbTable) modalReportDbTable.value = report.dbTable || "public_panics";
-        if (officerResponseNote) officerResponseNote.value = report.officerNote || "";
+        if (modalReportPerumahanKey)
+            modalReportPerumahanKey.value = report.perumahanKey || "";
+        if (modalReportDbTable)
+            modalReportDbTable.value = report.dbTable || "public_panics";
+        if (officerResponseNote)
+            officerResponseNote.value = report.officerNote || "";
 
         setModalStatusRadio(report.status);
 
@@ -605,7 +785,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     <i class="fa-solid fa-map-location-dot"></i> Buka Google Maps
                 </a>
             `;
-        } else if (report.latitude && report.longitude && Number(report.latitude) !== 0 && Number(report.longitude) !== 0) {
+        } else if (
+            report.latitude &&
+            report.longitude &&
+            Number(report.latitude) !== 0 &&
+            Number(report.longitude) !== 0
+        ) {
             mapLinkHtml = `
                 <a href="https://www.google.com/maps?q=${report.latitude},${report.longitude}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;">
                     <i class="fa-solid fa-map-location-dot"></i> Buka Google Maps (${report.latitude}, ${report.longitude})
@@ -617,9 +802,9 @@ document.addEventListener("DOMContentLoaded", () => {
             <div class="detail-row-item">
                 <span class="detail-row-label"><i class="fa-solid fa-tag"></i> Kategori Laporan</span>
                 <span class="detail-row-value">
-                    <span class="category-tag ${report.source === 'perumahan' ? 'perumahan' : 'public'}">
-                        <i class="${report.source === 'perumahan' ? 'fa-solid fa-building-shield' : 'fa-solid fa-tower-cell'}"></i>
-                        ${report.source === 'perumahan' ? 'Perumahan' : 'Public'}
+                    <span class="category-tag ${report.source === "perumahan" ? "perumahan" : "public"}">
+                        <i class="${report.source === "perumahan" ? "fa-solid fa-building-shield" : "fa-solid fa-tower-cell"}"></i>
+                        ${report.source === "perumahan" ? "Perumahan" : "Public"}
                     </span>
                 </span>
             </div>
@@ -663,18 +848,56 @@ document.addEventListener("DOMContentLoaded", () => {
     /* =========================================================
        7. FIREBASE STATUS UPDATE EXECUTION
     ========================================================= */
-    async function executeStatusUpdate(reportId, source, perumahanKey, newStatus, dbTable = "monitor", note = "") {
+    async function executeStatusUpdate(
+        reportId,
+        source,
+        perumahanKey,
+        newStatus,
+        dbTable = "monitor",
+        note = "",
+    ) {
         try {
             const normalizedStatus = normalizeStatus(newStatus);
             const statusLabel = getStatusLabel(normalizedStatus);
+            const report = allReports.find(
+                (item) =>
+                    item.id === reportId &&
+                    item.source === source &&
+                    (source !== "perumahan" ||
+                        item.perumahanKey === perumahanKey) &&
+                    item.dbTable === dbTable,
+            );
 
             const updatePayload = {
                 status: normalizedStatus.toLowerCase(),
                 updated_at: Date.now(),
                 updated_by: "petugas",
                 officer_processed: true,
-                device_auto_off: false
+                device_auto_off: false,
             };
+
+            if (
+                [STATUS.DIPROSES, STATUS.SELESAI].includes(normalizedStatus) &&
+                report &&
+                !report.handledAt
+            ) {
+                const handledAt = Date.now();
+                updatePayload.handled_at = handledAt;
+
+                if (report.time > 0) {
+                    const responseDurationMs = Math.max(
+                        0,
+                        handledAt - report.time,
+                    );
+                    updatePayload.response_duration_seconds = Math.round(
+                        responseDurationMs / 1000,
+                    );
+                    updatePayload.sla_met =
+                        responseDurationMs <= getSlaThresholdMs();
+                    updatePayload.sla_threshold_minutes =
+                        getSlaThresholdMinutes();
+                }
+            }
 
             if (typeof note === "string" && note.trim() !== "") {
                 const cleanNote = note.trim();
@@ -683,20 +906,36 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             if (source === "perumahan") {
-                if (!perumahanKey) throw new Error("Perumahan Key tidak ditemukan.");
+                if (!perumahanKey)
+                    throw new Error("Perumahan Key tidak ditemukan.");
                 const subNode = dbTable || "monitor";
-                await update(ref(db1, `perumahan/${perumahanKey}/${subNode}/${reportId}`), updatePayload);
+                await update(
+                    ref(
+                        db1,
+                        `perumahan/${perumahanKey}/${subNode}/${reportId}`,
+                    ),
+                    updatePayload,
+                );
             } else {
                 // Public DB2
                 const tableTarget = dbTable || "public_panics";
-                await update(ref(db2, `${tableTarget}/${reportId}`), updatePayload);
+                await update(
+                    ref(db2, `${tableTarget}/${reportId}`),
+                    updatePayload,
+                );
             }
 
             // Update local state
-            const foundReport = allReports.find(r => r.id === reportId);
+            const foundReport = allReports.find((r) => r.id === reportId);
             if (foundReport) {
                 foundReport.status = normalizedStatus;
                 if (note) foundReport.officerNote = note;
+                if (updatePayload.handled_at) {
+                    foundReport.handledAt = updatePayload.handled_at;
+                    foundReport.responseDurationSeconds =
+                        updatePayload.response_duration_seconds || null;
+                    foundReport.slaMet = updatePayload.sla_met ?? null;
+                }
             }
 
             scheduleBatchFilter();
@@ -706,7 +945,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 title: "Status Berhasil Diperbarui",
                 text: `Laporan dipindahkan ke "${statusLabel}".`,
                 timer: 1500,
-                showConfirmButton: false
+                showConfirmButton: false,
             });
 
             return true;
@@ -716,7 +955,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 icon: "error",
                 title: "Gagal Memperbarui",
                 text: "Terjadi kesalahan: " + error.message,
-                confirmButtonColor: "#dc2626"
+                confirmButtonColor: "#dc2626",
             });
             return false;
         }
@@ -728,15 +967,19 @@ document.addEventListener("DOMContentLoaded", () => {
             const reportId = modalReportId.value;
             const source = modalReportSource.value;
             const perumahanKey = modalReportPerumahanKey.value;
-            const dbTable = modalReportDbTable ? modalReportDbTable.value : "public_panics";
+            const dbTable = modalReportDbTable
+                ? modalReportDbTable.value
+                : "public_panics";
             const newStatus = getSelectedRadioStatus();
-            const noteText = (officerResponseNote ? officerResponseNote.value : "").trim();
+            const noteText = (
+                officerResponseNote ? officerResponseNote.value : ""
+            ).trim();
 
             if (!reportId || !newStatus) {
                 Swal.fire({
                     icon: "warning",
                     title: "Perhatian",
-                    text: "Silakan pilih status terlebih dahulu."
+                    text: "Silakan pilih status terlebih dahulu.",
                 });
                 return;
             }
@@ -746,7 +989,14 @@ document.addEventListener("DOMContentLoaded", () => {
             btnSaveStatusChange.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...`;
 
             try {
-                const success = await executeStatusUpdate(reportId, source, perumahanKey, newStatus, dbTable, noteText);
+                const success = await executeStatusUpdate(
+                    reportId,
+                    source,
+                    perumahanKey,
+                    newStatus,
+                    dbTable,
+                    noteText,
+                );
                 if (success) {
                     closeModal();
                 }
@@ -758,25 +1008,39 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Quick Action from Kanban card
-    window.quickChangeStatus = async function (reportId, source, perumahanKey, targetStatus, dbTable) {
+    window.quickChangeStatus = async function (
+        reportId,
+        source,
+        perumahanKey,
+        targetStatus,
+        dbTable,
+    ) {
         const normalized = normalizeStatus(targetStatus);
-        const confirmColor = normalized === STATUS.SELESAI ? "#10b981" : "#f59e0b";
+        const confirmColor =
+            normalized === STATUS.SELESAI ? "#10b981" : "#f59e0b";
         const result = await Swal.fire({
             title: `Ubah Status ke "${normalized}"?`,
-            text: normalized === STATUS.SELESAI
-                ? "Laporan ini akan ditandai telah tuntas ditangani oleh petugas."
-                : "Laporan ini akan dialihkan ke status sedang ditangani petugas.",
+            text:
+                normalized === STATUS.SELESAI
+                    ? "Laporan ini akan ditandai telah tuntas ditangani oleh petugas."
+                    : "Laporan ini akan dialihkan ke status sedang ditangani petugas.",
             icon: normalized === STATUS.SELESAI ? "success" : "info",
             showCancelButton: true,
             confirmButtonColor: confirmColor,
             cancelButtonColor: "#64748b",
             confirmButtonText: `Ya, Jadikan ${normalized}`,
             cancelButtonText: "Batal",
-            reverseButtons: true
+            reverseButtons: true,
         });
 
         if (result.isConfirmed) {
-            await executeStatusUpdate(reportId, source, perumahanKey, normalized, dbTable);
+            await executeStatusUpdate(
+                reportId,
+                source,
+                perumahanKey,
+                normalized,
+                dbTable,
+            );
         }
     };
 

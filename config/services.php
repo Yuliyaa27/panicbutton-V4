@@ -37,13 +37,9 @@ return [
 
     'firebase' => [
 
-    'perumahan_url' => env(
-        'FIREBASE_PERUMAHAN_URL'
-    ),
+        'perumahan_url' => env('FIREBASE_PERUMAHAN_URL'),
+        'public_url' => env('FIREBASE_PUBLIC_URL'),
+        'service_account_path' => env('FIREBASE_SERVICE_ACCOUNT_PATH'),
 
-    'public_url' => env(
-        'FIREBASE_PUBLIC_URL'
-    ),
-
-],
+    ],
 ];

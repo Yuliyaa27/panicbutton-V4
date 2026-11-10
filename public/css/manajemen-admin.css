@@ -9,27 +9,27 @@
     --dash-primary-dark: #0f2b4d;
     --dash-primary-light: #2563eb;
     --dash-primary-bg: #eff6ff;
-    
+
     --dash-emergency: #dc2626;
     --dash-emergency-bg: #fef2f2;
     --dash-emergency-border: #fecaca;
-    
+
     --dash-warning: #d97706;
     --dash-warning-bg: #fffbeb;
     --dash-warning-border: #fde68a;
-    
+
     --dash-success: #10b981;
     --dash-success-bg: #ecfdf5;
     --dash-success-border: #a7f3d0;
-    
+
     --dash-history: #4f46e5;
     --dash-history-bg: #eef2ff;
     --dash-history-border: #c7d2fe;
-    
+
     --dash-profile: #0284c7;
     --dash-profile-bg: #f0f9ff;
     --dash-profile-border: #bae6fd;
-    
+
     --dash-bg: #f6f8fc;
     --dash-card-bg: #ffffff;
     --dash-card-hover-bg: #ffffff;
@@ -45,27 +45,27 @@
     --dash-primary-dark: #3b82f6;
     --dash-primary-light: #93c5fd;
     --dash-primary-bg: #1e293b;
-    
+
     --dash-emergency: #f87171;
     --dash-emergency-bg: rgba(220, 38, 38, 0.18);
     --dash-emergency-border: rgba(248, 113, 113, 0.35);
-    
+
     --dash-warning: #fbbf24;
     --dash-warning-bg: rgba(245, 158, 11, 0.18);
     --dash-warning-border: rgba(251, 191, 36, 0.35);
-    
+
     --dash-success: #34d399;
     --dash-success-bg: rgba(16, 185, 129, 0.18);
     --dash-success-border: rgba(52, 211, 153, 0.35);
-    
+
     --dash-history: #818cf8;
     --dash-history-bg: rgba(79, 70, 229, 0.18);
     --dash-history-border: rgba(129, 140, 248, 0.35);
-    
+
     --dash-profile: #38bdf8;
     --dash-profile-bg: rgba(2, 132, 199, 0.18);
     --dash-profile-border: rgba(56, 189, 248, 0.35);
-    
+
     --dash-bg: #0b1329;
     --dash-card-bg: #111c36;
     --dash-card-hover-bg: #162444;
@@ -88,15 +88,37 @@
 
 /* Animations */
 @keyframes pulseDotIndigo {
-    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.6); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 6px rgba(79, 70, 229, 0); }
-    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+    0% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.6);
+    }
+
+    70% {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 6px rgba(79, 70, 229, 0);
+    }
+
+    100% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+    }
 }
 
 @keyframes pulseDotGreen {
-    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    0% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
+    }
+
+    70% {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+    }
+
+    100% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    }
 }
 
 @keyframes fadeInUp {
@@ -104,6 +126,7 @@
         opacity: 0;
         transform: translateY(12px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);

@@ -1,16 +1,20 @@
-import {
-    db1,
-    db2
-} from "./firebase-config.js";
+import { db1, db2 } from "./firebase-config.js";
 
 import {
     ref,
     onValue,
     get,
     query,
-    limitToLast
+    limitToLast,
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
 
+import {
+    getSlaThresholdMinutes,
+    getSlaThresholdMs,
+    formatDuration,
+    evaluateReportSla,
+    setSlaThresholdMinutes,
+} from "./shared/sla-config.js";
 
 /*
 |--------------------------------------------------------------------------
@@ -18,45 +22,43 @@ import {
 |--------------------------------------------------------------------------
 */
 
-const totalPerumahan =
-    document.getElementById("totalPerumahan");
+const totalPerumahan = document.getElementById("totalPerumahan");
 
-const totalUsers =
-    document.getElementById("totalUsers");
+const totalUsers = document.getElementById("totalUsers");
 
-const statusCard =
-    document.getElementById("statusCard");
+const adminOverdueReportsCount = document.getElementById(
+    "adminOverdueReportsCount",
+);
 
-const statusText =
-    document.getElementById("statusText");
+const adminOverdueSlaDesc = document.getElementById("adminOverdueSlaDesc");
 
-const statusBadge =
-    document.getElementById("statusBadge");
+const adminSlaTargetText = document.getElementById("adminSlaTargetText");
 
-const statusBadgeText =
-    document.getElementById("statusBadgeText");
+const adminSlaThresholdSelect = document.getElementById(
+    "adminSlaThresholdSelect",
+);
 
-const statusPulseDot =
-    document.getElementById("statusPulseDot");
+const statusCard = document.getElementById("statusCard");
 
-const statusSubText =
-    document.getElementById("statusSubText");
+const statusText = document.getElementById("statusText");
 
-const activeStatusBadge =
-    document.getElementById("activeStatusBadge");
+const statusBadge = document.getElementById("statusBadge");
 
-const liveAlertBox =
-    document.getElementById("liveAlert");
+const statusBadgeText = document.getElementById("statusBadgeText");
 
-const publicPanicCountBadge =
-    document.getElementById("publicPanicCountBadge");
+const statusPulseDot = document.getElementById("statusPulseDot");
 
-const publicPanicAlert =
-    document.getElementById("adminPublicPanicAlert");
+const statusSubText = document.getElementById("statusSubText");
 
-const loadingIndicator =
-    document.getElementById("loadingIndicator");
+const activeStatusBadge = document.getElementById("activeStatusBadge");
 
+const liveAlertBox = document.getElementById("liveAlert");
+
+const publicPanicCountBadge = document.getElementById("publicPanicCountBadge");
+
+const publicPanicAlert = document.getElementById("adminPublicPanicAlert");
+
+const loadingIndicator = document.getElementById("loadingIndicator");
 
 /*
 |--------------------------------------------------------------------------
@@ -64,20 +66,11 @@ const loadingIndicator =
 |--------------------------------------------------------------------------
 */
 
-const perumahanRef =
-    ref(
-        db1,
-        "perumahan"
-    );
+const perumahanRef = ref(db1, "perumahan");
 
+const panicChannelsRef = ref(db2, "panicChannels");
 
-const panicChannelsRef =
-    ref(db2, "panicChannels");
-
-
-const publicPanicsRef =
-    ref(db2, "public_panics");
-
+const publicPanicsRef = ref(db2, "public_panics");
 
 /*
 |--------------------------------------------------------------------------
@@ -87,7 +80,6 @@ const publicPanicsRef =
 
 let currentChannelsData = {};
 let currentPublicPanicsData = {};
-
 
 /*
 |--------------------------------------------------------------------------
@@ -101,8 +93,7 @@ let latestPerumahanData = {};
 
 let latestPublicPanicsData = {};
 
-const monitorCache =
-    new Map();
+const monitorCache = new Map();
 
 let isFirstLoad = true;
 let processTimeout = null;
@@ -120,53 +111,29 @@ let cachedTotalUsers = 0;
 let isUserCountCalculating = false;
 let pendingUserCountUpdate = false;
 
-
 /*
 |--------------------------------------------------------------------------
 | USER LOGIN
 |--------------------------------------------------------------------------
 */
 
-const currentUser =
-    window.currentUser || {};
+const currentUser = window.currentUser || {};
 
-const currentUserId =
-    currentUser.userId ||
-    currentUser.id ||
-    null;
+const currentUserId = currentUser.userId || currentUser.id || null;
 
-const currentPerumahanId =
-    currentUser.perumahanId ||
-    null;
+const currentPerumahanId = currentUser.perumahanId || null;
 
+console.log("====================================");
 
-console.log(
-    "===================================="
-);
+console.log("USER LOGIN DASHBOARD");
 
-console.log(
-    "USER LOGIN DASHBOARD"
-);
+console.log("User ID:", currentUserId);
 
-console.log(
-    "User ID:",
-    currentUserId
-);
+console.log("Perumahan ID:", currentPerumahanId);
 
-console.log(
-    "Perumahan ID:",
-    currentPerumahanId
-);
+console.log("Perumahan:", currentUser.perumahan);
 
-console.log(
-    "Perumahan:",
-    currentUser.perumahan
-);
-
-console.log(
-    "===================================="
-);
-
+console.log("====================================");
 
 /*
 |--------------------------------------------------------------------------
@@ -176,13 +143,13 @@ console.log(
 
 function showLoading() {
     if (loadingIndicator) {
-        loadingIndicator.style.display = 'flex';
+        loadingIndicator.style.display = "flex";
     }
 }
 
 function hideLoading() {
     if (loadingIndicator) {
-        loadingIndicator.style.display = 'none';
+        loadingIndicator.style.display = "none";
     }
 }
 
@@ -199,7 +166,6 @@ function hideInitialLoading() {
     }
 }
 
-
 /*
 |--------------------------------------------------------------------------
 | PERFORMANCE
@@ -211,34 +177,14 @@ function logPerformance(label, startTime) {
     console.log(`[${label}] selesai dalam ${duration.toFixed(2)}ms`);
 }
 
-
-function escapeHtml(
-    str = ""
-) {
-
+function escapeHtml(str = "") {
     return String(str)
-        .replace(
-            /&/g,
-            "&amp;"
-        )
-        .replace(
-            /</g,
-            "&lt;"
-        )
-        .replace(
-            />/g,
-            "&gt;"
-        )
-        .replace(
-            /"/g,
-            "&quot;"
-        )
-        .replace(
-            /'/g,
-            "&#039;"
-        );
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -246,63 +192,30 @@ function escapeHtml(
 |--------------------------------------------------------------------------
 */
 
-function formatPublicPanicTime(
-    timestamp
-) {
-
-    if (
-        timestamp === null ||
-        timestamp === undefined ||
-        timestamp === ""
-    ) {
-
+function formatPublicPanicTime(timestamp) {
+    if (timestamp === null || timestamp === undefined || timestamp === "") {
         return "-";
-
     }
 
+    const numericTimestamp = Number(timestamp);
 
-    const numericTimestamp =
-        Number(timestamp);
+    if (Number.isFinite(numericTimestamp)) {
+        const date = new Date(numericTimestamp);
 
-
-    if (
-        Number.isFinite(
-            numericTimestamp
-        )
-    ) {
-
-        const date =
-            new Date(
-                numericTimestamp
-            );
-
-
-        if (
-            !Number.isNaN(
-                date.getTime()
-            )
-        ) {
-
-            return date.toLocaleString(
-                "id-ID",
-                {
-                    day: "2-digit",
-                    month: "short",
-                    year: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit"
-                }
-            );
-
+        if (!Number.isNaN(date.getTime())) {
+            return date.toLocaleString("id-ID", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+            });
         }
-
     }
-
 
     return String(timestamp);
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -326,7 +239,7 @@ onValue(
     (error) => {
         console.error("Firebase panicChannels error:", error);
         hideInitialLoading();
-    }
+    },
 );
 
 // 2. Listener Detail Laporan Akun Pengirim Panic Publik
@@ -348,9 +261,8 @@ onValue(
     (error) => {
         console.error("Firebase public_panics error:", error);
         hideInitialLoading();
-    }
+    },
 );
-
 
 /*
 |--------------------------------------------------------------------------
@@ -393,18 +305,26 @@ function actualProcessPublicPanicData() {
 
             Object.entries(zoneData).forEach(([deviceKey, deviceData]) => {
                 if (!deviceData || typeof deviceData !== "object") return;
-                
+
                 // 🔥 CEK: IoT aktif?
                 if (deviceData.active !== true) return;
 
                 const assignedPanicId = deviceData.assigned_panic_id || "";
-                const report = assignedPanicId ? publicPanicsMap.get(assignedPanicId) : null;
+                const report = assignedPanicId
+                    ? publicPanicsMap.get(assignedPanicId)
+                    : null;
 
                 // 🔥 CEK: Jika ada laporan dan status sudah selesai, SKIP!
                 if (report) {
                     const status = (report.status || "").toLowerCase().trim();
-                    if (status === "selesai" || status === "completed" || status === "done") {
-                        console.log(`⏭️ Skip: Device ${deviceKey} aktif tapi laporan ${assignedPanicId} sudah selesai`);
+                    if (
+                        status === "selesai" ||
+                        status === "completed" ||
+                        status === "done"
+                    ) {
+                        console.log(
+                            `⏭️ Skip: Device ${deviceKey} aktif tapi laporan ${assignedPanicId} sudah selesai`,
+                        );
                         return; // Skip device ini
                     }
                 }
@@ -412,7 +332,7 @@ function actualProcessPublicPanicData() {
                 // =============================================
                 // 🔥 TAMBAHKAN DATA KE activePanics
                 // =============================================
-                
+
                 // Tentukan nama pengirim & info akun
                 let senderName = "Pengguna Publik";
                 let phone = "-";
@@ -427,15 +347,27 @@ function actualProcessPublicPanicData() {
 
                 if (report) {
                     // 🔥 AMBIL DATA DARI LAPORAN
-                    senderName = report.name || report.username || "Pengguna Publik";
+                    senderName =
+                        report.name || report.username || "Pengguna Publik";
                     phone = report.phone || "-";
                     email = report.email || "-";
-                    isGuest = Boolean(report.is_guest || (!report.user_id || report.user_id === "guest"));
+                    isGuest = Boolean(
+                        report.is_guest ||
+                        !report.user_id ||
+                        report.user_id === "guest",
+                    );
                     address = report.address || deviceData.lokasi || "-";
-                    latitude = report.latitude || deviceData.panic_latitude || null;
-                    longitude = report.longitude || deviceData.panic_longitude || null;
-                    locationUrl = report.location_url || (latitude && longitude ? `https://www.google.com/maps?q=${latitude},${longitude}` : null);
-                    createdAt = report.created_at || deviceData.last_update || now;
+                    latitude =
+                        report.latitude || deviceData.panic_latitude || null;
+                    longitude =
+                        report.longitude || deviceData.panic_longitude || null;
+                    locationUrl =
+                        report.location_url ||
+                        (latitude && longitude
+                            ? `https://www.google.com/maps?q=${latitude},${longitude}`
+                            : null);
+                    createdAt =
+                        report.created_at || deviceData.last_update || now;
                 } else if (!assignedPanicId) {
                     senderName = "Tombol Fisik IoT / Hardware";
                     isHardware = true;
@@ -444,7 +376,11 @@ function actualProcessPublicPanicData() {
                 // 🔥 SKIP jika laporan sudah selesai (cek ulang)
                 if (report) {
                     const status = (report.status || "").toLowerCase().trim();
-                    if (status === "selesai" || status === "completed" || status === "done") {
+                    if (
+                        status === "selesai" ||
+                        status === "completed" ||
+                        status === "done"
+                    ) {
                         return;
                     }
                 }
@@ -455,6 +391,8 @@ function actualProcessPublicPanicData() {
                     zona: deviceData.zona || zoneName,
                     lokasi: deviceData.lokasi || "-",
                     active: true,
+                    status: report ? report.status || "menunggu" : "menunggu",
+                    handledAt: report?.handled_at || null,
                     last_update: deviceData.last_update || createdAt,
                     createdAt: createdAt,
                     senderName: senderName,
@@ -465,7 +403,7 @@ function actualProcessPublicPanicData() {
                     address: address,
                     latitude: latitude,
                     longitude: longitude,
-                    locationUrl: locationUrl
+                    locationUrl: locationUrl,
                 });
             });
         });
@@ -477,25 +415,37 @@ function actualProcessPublicPanicData() {
     if (currentPublicPanicsData) {
         Object.entries(currentPublicPanicsData).forEach(([repId, report]) => {
             if (!report || typeof report !== "object") return;
-            
+
             // 🔥 CEK: Hanya proses yang statusnya "active"
             const status = (report.status || "").toLowerCase().trim();
             if (status !== "active") return;
-            
+
             // 🔥 CEK: Apakah sudah terdaftar di activePanics?
-            if (activePanics.some(p => p.id === repId)) return;
+            if (activePanics.some((p) => p.id === repId)) return;
 
             // 🔥 CEK: Apakah laporan masih recent?
-            const isRecent = !report.created_at || (report.created_at >= (now - maxActiveAge));
+            const isRecent =
+                !report.created_at || report.created_at >= now - maxActiveAge;
             if (!isRecent) return;
 
             // 🔥 SKIP jika sudah mencapai batas maksimum
             if (activePanics.length >= MAX_RENDER_ITEMS * 2) return;
 
-            const senderName = report.name || report.username || "Pengguna Publik";
-            const username = report.username ? `@${report.username.replace('@', '')}` : "-";
-            const isGuest = Boolean(report.is_guest || (!report.user_id || report.user_id === "guest"));
-            const locationUrl = report.location_url || (report.latitude && report.longitude ? `https://www.google.com/maps?q=${report.latitude},${report.longitude}` : null);
+            const senderName =
+                report.name || report.username || "Pengguna Publik";
+            const username = report.username
+                ? `@${report.username.replace("@", "")}`
+                : "-";
+            const isGuest = Boolean(
+                report.is_guest ||
+                !report.user_id ||
+                report.user_id === "guest",
+            );
+            const locationUrl =
+                report.location_url ||
+                (report.latitude && report.longitude
+                    ? `https://www.google.com/maps?q=${report.latitude},${report.longitude}`
+                    : null);
 
             activePanics.push({
                 id: repId,
@@ -503,6 +453,8 @@ function actualProcessPublicPanicData() {
                 zona: report.assigned_zone || "Zona Umum",
                 lokasi: report.assigned_location || report.address || "-",
                 active: true,
+                status: report.status || "menunggu",
+                handledAt: report.handled_at || null,
                 last_update: report.created_at || now,
                 createdAt: report.created_at || now,
                 senderName: senderName,
@@ -513,7 +465,7 @@ function actualProcessPublicPanicData() {
                 address: report.address || "-",
                 latitude: report.latitude || null,
                 longitude: report.longitude || null,
-                locationUrl: locationUrl
+                locationUrl: locationUrl,
             });
         });
     }
@@ -521,7 +473,11 @@ function actualProcessPublicPanicData() {
     // =============================================
     // 🔥 URUTKAN DAN RENDER
     // =============================================
-    activePanics.sort((a, b) => (b.createdAt || b.last_update || 0) - (a.createdAt || a.last_update || 0));
+    activePanics.sort(
+        (a, b) =>
+            (b.createdAt || b.last_update || 0) -
+            (a.createdAt || a.last_update || 0),
+    );
 
     // Batasi jumlah yang dirender
     const limitedPanics = activePanics.slice(0, MAX_RENDER_ITEMS);
@@ -532,15 +488,17 @@ function actualProcessPublicPanicData() {
         renderPublicPanic(limitedPanics);
         lastRenderTime = nowTime;
     } else {
-        setTimeout(() => {
-            renderPublicPanic(limitedPanics);
-            lastRenderTime = Date.now();
-        }, MIN_RENDER_INTERVAL - (nowTime - lastRenderTime));
+        setTimeout(
+            () => {
+                renderPublicPanic(limitedPanics);
+                lastRenderTime = Date.now();
+            },
+            MIN_RENDER_INTERVAL - (nowTime - lastRenderTime),
+        );
     }
 
     logPerformance("processPublicPanicData", startTime);
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -550,7 +508,7 @@ function actualProcessPublicPanicData() {
 
 function formatMonitorTime(time) {
     if (time === null || time === undefined || time === "") return "-";
-    
+
     const numericTime = Number(time);
     if (Number.isFinite(numericTime)) {
         const date = new Date(numericTime);
@@ -561,21 +519,20 @@ function formatMonitorTime(time) {
                 year: "numeric",
                 hour: "2-digit",
                 minute: "2-digit",
-                second: "2-digit"
+                second: "2-digit",
             });
         }
     }
-    
+
     if (typeof time === "string") {
         const match = time.match(/^(\d{4})-(\d{2})-(\d{2}) waktu (.+)$/);
         if (match) {
             return `${match[3]}-${match[2]}-${match[1]} pukul ${match[4]}`;
         }
     }
-    
+
     return String(time);
 }
-
 
 function renderPublicPanic(activePanics) {
     if (!publicPanicAlert) return;
@@ -608,43 +565,66 @@ function renderPublicPanic(activePanics) {
     // Device aktif dengan detail lengkap
     publicPanicAlert.innerHTML = `
         <div class="public-panic-grid">
-            ${activePanics.map(panic => {
-                const initial = (panic.senderName && panic.senderName.length > 0)
-                    ? panic.senderName.charAt(0).toUpperCase()
-                    : "P";
+            ${activePanics
+                .map((panic) => {
+                    const initial =
+                        panic.senderName && panic.senderName.length > 0
+                            ? panic.senderName.charAt(0).toUpperCase()
+                            : "P";
 
-                let accountBadgeHtml = "";
-                if (panic.isHardware) {
-                    accountBadgeHtml = `<span class="public-panic-account-pill hardware"><i class="fa-solid fa-microchip"></i> Hardware IoT</span>`;
-                } else if (panic.isGuest) {
-                    accountBadgeHtml = `<span class="public-panic-account-pill guest"><i class="fa-solid fa-user-clock"></i> Tamu (Guest)</span>`;
-                } else {
-                    accountBadgeHtml = `<span class="public-panic-account-pill"><i class="fa-solid fa-circle-check"></i> Warga Terdaftar</span>`;
-                }
+                    let accountBadgeHtml = "";
+                    if (panic.isHardware) {
+                        accountBadgeHtml = `<span class="public-panic-account-pill hardware"><i class="fa-solid fa-microchip"></i> Hardware IoT</span>`;
+                    } else if (panic.isGuest) {
+                        accountBadgeHtml = `<span class="public-panic-account-pill guest"><i class="fa-solid fa-user-clock"></i> Tamu (Guest)</span>`;
+                    } else {
+                        accountBadgeHtml = `<span class="public-panic-account-pill"><i class="fa-solid fa-circle-check"></i> Warga Terdaftar</span>`;
+                    }
 
-                let mapsButtonHtml = "";
-                if (panic.locationUrl) {
-                    mapsButtonHtml = `
+                    let mapsButtonHtml = "";
+                    if (panic.locationUrl) {
+                        mapsButtonHtml = `
                         <a href="${panic.locationUrl}" target="_blank" rel="noopener noreferrer" class="btn-location-map">
                             <i class="fa-solid fa-map-location-dot"></i>
                             <span>Buka Google Maps</span>
                         </a>
                     `;
-                } else if (panic.latitude && panic.longitude) {
-                    mapsButtonHtml = `
+                    } else if (panic.latitude && panic.longitude) {
+                        mapsButtonHtml = `
                         <a href="https://www.google.com/maps?q=${panic.latitude},${panic.longitude}" target="_blank" rel="noopener noreferrer" class="btn-location-map">
                             <i class="fa-solid fa-map-location-dot"></i>
                             <span>Buka Google Maps</span>
                         </a>
                     `;
-                } else {
-                    mapsButtonHtml = `<span style="font-size:12.5px; color:var(--dash-text-muted);"><i class="fa-solid fa-location-crosshairs"></i> Koordinat tidak tersedia</span>`;
-                }
+                    } else {
+                        mapsButtonHtml = `<span style="font-size:12.5px; color:var(--dash-text-muted);"><i class="fa-solid fa-location-crosshairs"></i> Koordinat tidak tersedia</span>`;
+                    }
 
-                const formattedTime = formatPublicPanicTime(panic.createdAt || panic.last_update);
+                    const formattedTime = formatPublicPanicTime(
+                        panic.createdAt || panic.last_update,
+                    );
 
-                return `
-                    <div class="public-panic-card">
+                    const slaEval = evaluateReportSla(
+                        panic.createdAt || panic.last_update,
+                        panic.status || "menunggu",
+                        panic.handledAt || null,
+                    );
+
+                    let durationBadgeHtml = "";
+                    if (slaEval.isOverdue) {
+                        durationBadgeHtml = `<span class="report-duration-badge overdue" title="Melewati batas SLA respons"><i class="fa-solid fa-clock-rotate-left"></i> Terlambat: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+                    } else if (slaEval.isWarning) {
+                        durationBadgeHtml = `<span class="report-duration-badge warning" title="Mendekati batas respons"><i class="fa-solid fa-hourglass-half"></i> Menunggu: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+                    } else {
+                        durationBadgeHtml = `<span class="report-duration-badge normal"><i class="fa-regular fa-clock"></i> Menunggu: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+                    }
+
+                    const cardAlarmClass = slaEval.isOverdue
+                        ? "is-overdue-alarm"
+                        : "";
+
+                    return `
+                    <div class="public-panic-card ${cardAlarmClass}">
                         <div class="public-panic-card-header">
                             <div class="public-panic-user-badge">
                                 <div class="public-panic-user-avatar">
@@ -661,6 +641,7 @@ function renderPublicPanic(activePanics) {
                                 </div>
                             </div>
                             <div class="public-panic-badges">
+                                ${durationBadgeHtml}
                                 <span class="public-panic-device">
                                     <span class="pulse-dot-red"></span>
                                     ${escapeHtml(panic.device)}
@@ -711,13 +692,11 @@ function renderPublicPanic(activePanics) {
                         </div>
                     </div>
                 `;
-            }).join("")}
+                })
+                .join("")}
         </div>
     `;
 }
-
-
-
 
 /*
 |--------------------------------------------------------------------------
@@ -738,12 +717,9 @@ function scheduleUserCountUpdate() {
     }, 500); // Tunggu 500ms sebelum menghitung
 }
 
-function getTotalUniqueUsers(
-    perumahanData,
-    publicPanicData
-) {
+function getTotalUniqueUsers(perumahanData, publicPanicData) {
     const startTime = performance.now();
-    
+
     // ✅ Gunakan Set untuk menghindari duplikasi
     const uniqueUsers = new Set();
 
@@ -775,7 +751,8 @@ function getTotalUniqueUsers(
             const [panicKey, panic] = panicEntries[i];
             if (!panic || typeof panic !== "object") continue;
 
-            const userId = panic.user_id || panic.userId || panic.username || panic.email;
+            const userId =
+                panic.user_id || panic.userId || panic.username || panic.email;
             if (userId) {
                 uniqueUsers.add(String(userId).trim().toLowerCase());
             }
@@ -784,11 +761,12 @@ function getTotalUniqueUsers(
 
     const result = uniqueUsers.size;
     const duration = performance.now() - startTime;
-    console.log(`[getTotalUniqueUsers] Selesai dalam ${duration.toFixed(2)}ms, total: ${result}`);
-    
+    console.log(
+        `[getTotalUniqueUsers] Selesai dalam ${duration.toFixed(2)}ms, total: ${result}`,
+    );
+
     return result;
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -817,22 +795,21 @@ function updateTotalUsers() {
         try {
             const total = getTotalUniqueUsers(
                 latestPerumahanData,
-                latestPublicPanicsData
+                latestPublicPanicsData,
             );
-            
+
             // ✅ Update cache
             cachedTotalUsers = total;
-            
+
             if (totalUsers) {
                 totalUsers.textContent = total.toLocaleString("id-ID");
             }
             console.log("TOTAL USER UNIK DB1 + DB2:", total);
-            
         } catch (error) {
             console.error("Error calculating total users:", error);
         } finally {
             isUserCountCalculating = false;
-            
+
             // ✅ Proses pending update jika ada
             if (pendingUserCountUpdate) {
                 pendingUserCountUpdate = false;
@@ -842,206 +819,107 @@ function updateTotalUsers() {
     }, 100); // Delay 100ms agar tidak blocking
 }
 
-
 /*
 |--------------------------------------------------------------------------
 | GET LATEST MONITOR
 |--------------------------------------------------------------------------
 */
 
-async function getLatestMonitor(
-    perumahanId,
-    perumahan
-) {
-
+async function getLatestMonitor(perumahanId, perumahan) {
     try {
-
-        const monitorRef =
-            query(
-                ref(
-                    db1,
-                    `perumahan/${perumahanId}/monitor`
-                ),
-                limitToLast(2)
-            );
-
-
-        const snapshot =
-            await get(
-                monitorRef
-            );
-
-
-        if (
-            !snapshot.exists()
-        ) {
-
-            console.warn(
-                `Monitor tidak ditemukan: ${perumahanId}`
-            );
-
-            return null;
-
-        }
-
-
-        const monitorData =
-            snapshot.val() || {};
-
-
-        const entries =
-            Object.entries(
-                monitorData
-            );
-
-
-        if (
-            entries.length === 0
-        ) {
-
-            return null;
-
-        }
-
-
-        let latest =
-            null;
-
-
-        for (
-            const [
-                monitorKey,
-                monitor
-            ]
-            of entries
-        ) {
-
-            if (
-                !monitor ||
-                typeof monitor !== "object"
-            ) {
-
-                continue;
-
-            }
-
-
-            const timestamp =
-                getMonitorTimestamp(
-                    monitor
-                );
-
-
-            if (
-                !latest
-            ) {
-
-                latest = {
-
-                    perumahanId,
-
-                    monitorKey,
-
-                    monitor,
-
-                    perumahan,
-
-                    timestamp
-
-                };
-
-                continue;
-
-            }
-
-
-            if (
-                timestamp >
-                latest.timestamp
-            ) {
-
-                latest = {
-
-                    perumahanId,
-
-                    monitorKey,
-
-                    monitor,
-
-                    perumahan,
-
-                    timestamp
-
-                };
-
-                continue;
-
-            }
-
-
-            if (
-                timestamp ===
-                latest.timestamp &&
-                monitorKey >
-                latest.monitorKey
-            ) {
-
-                latest = {
-
-                    perumahanId,
-
-                    monitorKey,
-
-                    monitor,
-
-                    perumahan,
-
-                    timestamp
-
-                };
-
-            }
-
-        }
-
-
-        if (
-            latest
-        ) {
-
-            monitorCache.set(
-                perumahanId,
-                latest
-            );
-
-        }
-
-
-        console.log(
-            "LATEST MONITOR:",
-            latest
+        const monitorRef = query(
+            ref(db1, `perumahan/${perumahanId}/monitor`),
+            limitToLast(2),
         );
 
+        const snapshot = await get(monitorRef);
+
+        if (!snapshot.exists()) {
+            console.warn(`Monitor tidak ditemukan: ${perumahanId}`);
+
+            return null;
+        }
+
+        const monitorData = snapshot.val() || {};
+
+        const entries = Object.entries(monitorData);
+
+        if (entries.length === 0) {
+            return null;
+        }
+
+        let latest = null;
+
+        for (const [monitorKey, monitor] of entries) {
+            if (!monitor || typeof monitor !== "object") {
+                continue;
+            }
+
+            const timestamp = getMonitorTimestamp(monitor);
+
+            if (!latest) {
+                latest = {
+                    perumahanId,
+
+                    monitorKey,
+
+                    monitor,
+
+                    perumahan,
+
+                    timestamp,
+                };
+
+                continue;
+            }
+
+            if (timestamp > latest.timestamp) {
+                latest = {
+                    perumahanId,
+
+                    monitorKey,
+
+                    monitor,
+
+                    perumahan,
+
+                    timestamp,
+                };
+
+                continue;
+            }
+
+            if (
+                timestamp === latest.timestamp &&
+                monitorKey > latest.monitorKey
+            ) {
+                latest = {
+                    perumahanId,
+
+                    monitorKey,
+
+                    monitor,
+
+                    perumahan,
+
+                    timestamp,
+                };
+            }
+        }
+
+        if (latest) {
+            monitorCache.set(perumahanId, latest);
+        }
+
+        console.log("LATEST MONITOR:", latest);
 
         return latest;
-
-    }
-
-    catch (
-        error
-    ) {
-
-        console.error(
-            `Gagal mengambil monitor ${perumahanId}:`,
-            error
-        );
+    } catch (error) {
+        console.error(`Gagal mengambil monitor ${perumahanId}:`, error);
 
         return null;
-
     }
-
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -1065,7 +943,9 @@ function getMonitorTimestamp(monitor) {
     }
 
     if (typeof monitor.time === "string") {
-        const match = monitor.time.match(/^(\d{4}-\d{2}-\d{2}) waktu (\d{2}:\d{2}(?::\d{2})?)$/);
+        const match = monitor.time.match(
+            /^(\d{4}-\d{2}-\d{2}) waktu (\d{2}:\d{2}(?::\d{2})?)$/,
+        );
         if (match) {
             const date = new Date(`${match[1]}T${match[2]}`);
             if (!Number.isNaN(date.getTime())) {
@@ -1084,49 +964,26 @@ function getMonitorTimestamp(monitor) {
     return 0;
 }
 
-
 /*
 |--------------------------------------------------------------------------
 | RENDER LIVE ALERT PERUMAHAN
 |--------------------------------------------------------------------------
 */
 
-function renderLiveAlert(
-    latestMonitor,
-    latestPerumahan,
-    mainState,
-    priority
-) {
-
-    if (
-        !liveAlertBox
-    ) {
-
+function renderLiveAlert(latestMonitor, latestPerumahan, mainState, priority) {
+    if (!liveAlertBox) {
         return;
-
     }
 
+    mainState = String(mainState || "off")
+        .toLowerCase()
+        .trim();
 
-    mainState =
-        String(
-            mainState || "off"
-        )
-            .toLowerCase()
-            .trim();
+    priority = String(priority || "biasa")
+        .toLowerCase()
+        .trim();
 
-
-    priority =
-        String(
-            priority || "biasa"
-        )
-            .toLowerCase()
-            .trim();
-
-
-    if (
-        mainState !== "on"
-    ) {
-
+    if (mainState !== "on") {
         liveAlertBox.innerHTML = `
 
             <div class="empty-state">
@@ -1151,14 +1008,9 @@ function renderLiveAlert(
         `;
 
         return;
-
     }
 
-
-    if (
-        !latestMonitor
-    ) {
-
+    if (!latestMonitor) {
         liveAlertBox.innerHTML = `
 
             <div class="empty-state">
@@ -1183,39 +1035,19 @@ function renderLiveAlert(
 
         `;
 
-        console.warn(
-            "BUZZER ON tetapi monitor tidak ditemukan."
-        );
+        console.warn("BUZZER ON tetapi monitor tidak ditemukan.");
 
         return;
-
     }
 
+    const monitor = latestMonitor.monitor || latestMonitor;
 
-    const monitor =
-        latestMonitor.monitor ||
-        latestMonitor;
+    const latitude = monitor.latitude ?? monitor.lat ?? null;
 
-
-    const latitude =
-        monitor.latitude ??
-        monitor.lat ??
-        null;
-
-
-    const longitude =
-        monitor.longitude ??
-        monitor.lng ??
-        monitor.lon ??
-        null;
-
+    const longitude = monitor.longitude ?? monitor.lng ?? monitor.lon ?? null;
 
     const message =
-        monitor.message ||
-        monitor.pesan ||
-        monitor.description ||
-        "-";
-
+        monitor.message || monitor.pesan || monitor.description || "-";
 
     const houseNumber =
         monitor.houseNumber ||
@@ -1224,7 +1056,6 @@ function renderLiveAlert(
         monitor.rumah ||
         "Tidak Diketahui";
 
-
     const time =
         monitor.time ||
         monitor.waktu ||
@@ -1232,25 +1063,13 @@ function renderLiveAlert(
         monitor.timestamp ||
         "-";
 
-
     const name =
-        monitor.name ||
-        monitor.nama ||
-        monitor.username ||
-        "Tidak Diketahui";
+        monitor.name || monitor.nama || monitor.username || "Tidak Diketahui";
 
-
-    const info =
-        latestPerumahan?.info ||
-        {};
-
+    const info = latestPerumahan?.info || {};
 
     const perumahanNama =
-        info.nama ||
-        info.name ||
-        latestPerumahan?.nama ||
-        "Tidak Diketahui";
-
+        info.nama || info.name || latestPerumahan?.nama || "Tidak Diketahui";
 
     const perumahanLokasi =
         info.lokasi ||
@@ -1258,17 +1077,9 @@ function renderLiveAlert(
         latestPerumahan?.lokasi ||
         "Tidak Diketahui";
 
+    const lat = parseFloat(latitude);
 
-    const lat =
-        parseFloat(
-            latitude
-        );
-
-    const lon =
-        parseFloat(
-            longitude
-        );
-
+    const lon = parseFloat(longitude);
 
     let mapsLink = `
 
@@ -1283,16 +1094,11 @@ function renderLiveAlert(
 
     `;
 
-
     if (
         Number.isFinite(lat) &&
         Number.isFinite(lon) &&
-        !(
-            lat === 0 &&
-            lon === 0
-        )
+        !(lat === 0 && lon === 0)
     ) {
-
         mapsLink = `
 
             <a
@@ -1316,63 +1122,47 @@ function renderLiveAlert(
             </a>
 
         `;
-
     }
 
+    let priorityClass = "priority-biasa";
 
-    let priorityClass =
-        "priority-biasa";
+    let priorityLabel = "Biasa";
 
-    let priorityLabel =
-        "Biasa";
+    if (priority === "darurat") {
+        priorityClass = "priority-darurat";
 
+        priorityLabel = "Darurat";
+    } else if (priority === "penting") {
+        priorityClass = "priority-penting";
 
-    if (
-        priority === "darurat"
-    ) {
-
-        priorityClass =
-            "priority-darurat";
-
-        priorityLabel =
-            "Darurat";
-
+        priorityLabel = "Penting";
     }
 
-    else if (
-        priority === "penting"
-    ) {
-
-        priorityClass =
-            "priority-penting";
-
-        priorityLabel =
-            "Penting";
-
-    }
-
-
-    const formattedTime =
-        formatMonitorTime(
-            time
-        );
-
+    const formattedTime = formatMonitorTime(time);
 
     const initial =
-        name &&
-        String(
-            name
-        ).trim().length > 0
-
-            ? String(
-                name
-            )
-                .trim()
-                .charAt(0)
-                .toUpperCase()
-
+        name && String(name).trim().length > 0
+            ? String(name).trim().charAt(0).toUpperCase()
             : "W";
 
+    const monitorTs = getMonitorTimestamp(monitor);
+    const monitorStatus = (monitor.status || "menunggu").toLowerCase().trim();
+    const slaEval = evaluateReportSla(
+        monitorTs,
+        monitorStatus,
+        monitor.handledAt || monitor.handled_at || null,
+    );
+
+    let durationBadgeHtml = "";
+    if (slaEval.isOverdue) {
+        durationBadgeHtml = `<span class="report-duration-badge overdue" title="Melewati batas SLA respons"><i class="fa-solid fa-clock-rotate-left"></i> Terlambat: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+    } else if (slaEval.isWarning) {
+        durationBadgeHtml = `<span class="report-duration-badge warning" title="Mendekati batas respons"><i class="fa-solid fa-hourglass-half"></i> Menunggu: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+    } else {
+        durationBadgeHtml = `<span class="report-duration-badge normal"><i class="fa-regular fa-clock"></i> Menunggu: ${formatDuration(slaEval.elapsedSeconds)}</span>`;
+    }
+
+    const alertAlarmClass = slaEval.isOverdue ? "is-overdue-alarm" : "";
 
     liveAlertBox.innerHTML = `
 
@@ -1380,6 +1170,7 @@ function renderLiveAlert(
             class="
                 active-alert-wrapper
                 ${priorityClass}
+                ${alertAlarmClass}
             "
         >
 
@@ -1420,9 +1211,7 @@ function renderLiveAlert(
                             Rumah:
 
                             <strong>
-                                ${escapeHtml(
-                                    houseNumber
-                                )}
+                                ${escapeHtml(houseNumber)}
                             </strong>
 
                         </span>
@@ -1431,21 +1220,18 @@ function renderLiveAlert(
 
                 </div>
 
-
-                <span
-                    class="
-                        status-badge
-                        status-${priorityClass.replace(
-                            "priority-",
-                            ""
-                        )}
-                    "
-                >
-
-                    Prioritas:
-                    ${priorityLabel}
-
-                </span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    ${durationBadgeHtml}
+                    <span
+                        class="
+                            status-badge
+                            status-${priorityClass.replace("priority-", "")}
+                        "
+                    >
+                        Prioritas:
+                        ${priorityLabel}
+                    </span>
+                </div>
 
             </div>
 
@@ -1476,9 +1262,7 @@ function renderLiveAlert(
                             alert-info-value
                         "
                     >
-                        ${escapeHtml(
-                            perumahanNama
-                        )}
+                        ${escapeHtml(perumahanNama)}
                     </span>
 
                 </div>
@@ -1504,9 +1288,7 @@ function renderLiveAlert(
                             alert-info-value
                         "
                     >
-                        ${escapeHtml(
-                            perumahanLokasi
-                        )}
+                        ${escapeHtml(perumahanLokasi)}
                     </span>
 
                 </div>
@@ -1532,9 +1314,7 @@ function renderLiveAlert(
                             alert-info-value
                         "
                     >
-                        ${escapeHtml(
-                            formattedTime
-                        )}
+                        ${escapeHtml(formattedTime)}
                     </span>
 
                 </div>
@@ -1603,9 +1383,7 @@ function renderLiveAlert(
         </div>
 
     `;
-
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -1613,302 +1391,125 @@ function renderLiveAlert(
 |--------------------------------------------------------------------------
 */
 
-function updateStatusBuzzer(
-    mainState,
-    priority
-) {
+function updateStatusBuzzer(mainState, priority) {
+    if (!statusText) {
+        return;
+    }
 
-    if (
-        !statusText
-    ) {
+    mainState = String(mainState || "off")
+        .toLowerCase()
+        .trim();
+
+    priority = String(priority || "off")
+        .toLowerCase()
+        .trim();
+
+    if (mainState === "on") {
+        statusText.textContent = "ON";
+
+        if (statusCard) {
+            statusCard.style.borderColor = "var(--dash-emergency)";
+        }
+
+        if (priority === "darurat") {
+            if (statusBadge) {
+                statusBadge.className = "stat-badge-buzzer darurat";
+            }
+
+            if (statusBadgeText) {
+                statusBadgeText.textContent = "Darurat";
+            }
+
+            if (statusSubText) {
+                statusSubText.textContent = "Sirine darurat sedang aktif!";
+            }
+
+            if (statusPulseDot) {
+                statusPulseDot.className = "status-pulse-dot darurat";
+            }
+
+            if (activeStatusBadge) {
+                activeStatusBadge.className = "status-badge status-darurat";
+
+                activeStatusBadge.textContent = "Darurat";
+            }
+        } else if (priority === "penting") {
+            if (statusBadge) {
+                statusBadge.className = "stat-badge-buzzer penting";
+            }
+
+            if (statusBadgeText) {
+                statusBadgeText.textContent = "Penting";
+            }
+
+            if (statusSubText) {
+                statusSubText.textContent = "Peringatan prioritas tinggi";
+            }
+
+            if (statusPulseDot) {
+                statusPulseDot.className = "status-pulse-dot penting";
+            }
+
+            if (activeStatusBadge) {
+                activeStatusBadge.className = "status-badge status-penting";
+
+                activeStatusBadge.textContent = "Penting";
+            }
+        } else {
+            if (statusBadge) {
+                statusBadge.className = "stat-badge-buzzer biasa";
+            }
+
+            if (statusBadgeText) {
+                statusBadgeText.textContent = "Biasa";
+            }
+
+            if (statusSubText) {
+                statusSubText.textContent = "Peringatan prioritas normal";
+            }
+
+            if (statusPulseDot) {
+                statusPulseDot.className = "status-pulse-dot biasa";
+            }
+
+            if (activeStatusBadge) {
+                activeStatusBadge.className = "status-badge status-biasa";
+
+                activeStatusBadge.textContent = "Biasa";
+            }
+        }
 
         return;
-
     }
 
+    statusText.textContent = "OFF";
 
-    mainState =
-        String(
-            mainState || "off"
-        )
-            .toLowerCase()
-            .trim();
-
-
-    priority =
-        String(
-            priority || "off"
-        )
-            .toLowerCase()
-            .trim();
-
-
-    if (
-        mainState === "on"
-    ) {
-
-        statusText.textContent =
-            "ON";
-
-
-        if (
-            statusCard
-        ) {
-
-            statusCard.style.borderColor =
-                "var(--dash-emergency)";
-
-        }
-
-
-        if (
-            priority === "darurat"
-        ) {
-
-            if (
-                statusBadge
-            ) {
-
-                statusBadge.className =
-                    "stat-badge-buzzer darurat";
-
-            }
-
-
-            if (
-                statusBadgeText
-            ) {
-
-                statusBadgeText.textContent =
-                    "Darurat";
-
-            }
-
-
-            if (
-                statusSubText
-            ) {
-
-                statusSubText.textContent =
-                    "Sirine darurat sedang aktif!";
-
-            }
-
-
-            if (
-                statusPulseDot
-            ) {
-
-                statusPulseDot.className =
-                    "status-pulse-dot darurat";
-
-            }
-
-
-            if (
-                activeStatusBadge
-            ) {
-
-                activeStatusBadge.className =
-                    "status-badge status-darurat";
-
-                activeStatusBadge.textContent =
-                    "Darurat";
-
-            }
-
-        }
-
-
-        else if (
-            priority === "penting"
-        ) {
-
-            if (
-                statusBadge
-            ) {
-
-                statusBadge.className =
-                    "stat-badge-buzzer penting";
-
-            }
-
-
-            if (
-                statusBadgeText
-            ) {
-
-                statusBadgeText.textContent =
-                    "Penting";
-
-            }
-
-
-            if (
-                statusSubText
-            ) {
-
-                statusSubText.textContent =
-                    "Peringatan prioritas tinggi";
-
-            }
-
-
-            if (
-                statusPulseDot
-            ) {
-
-                statusPulseDot.className =
-                    "status-pulse-dot penting";
-
-            }
-
-
-            if (
-                activeStatusBadge
-            ) {
-
-                activeStatusBadge.className =
-                    "status-badge status-penting";
-
-                activeStatusBadge.textContent =
-                    "Penting";
-
-            }
-
-        }
-
-
-        else {
-
-            if (
-                statusBadge
-            ) {
-
-                statusBadge.className =
-                    "stat-badge-buzzer biasa";
-
-            }
-
-
-            if (
-                statusBadgeText
-            ) {
-
-                statusBadgeText.textContent =
-                    "Biasa";
-
-            }
-
-
-            if (
-                statusSubText
-            ) {
-
-                statusSubText.textContent =
-                    "Peringatan prioritas normal";
-
-            }
-
-
-            if (
-                statusPulseDot
-            ) {
-
-                statusPulseDot.className =
-                    "status-pulse-dot biasa";
-
-            }
-
-
-            if (
-                activeStatusBadge
-            ) {
-
-                activeStatusBadge.className =
-                    "status-badge status-biasa";
-
-                activeStatusBadge.textContent =
-                    "Biasa";
-
-            }
-
-        }
-
-
-        return;
-
+    if (statusCard) {
+        statusCard.style.borderColor = "";
     }
 
-
-    statusText.textContent =
-        "OFF";
-
-
-    if (
-        statusCard
-    ) {
-
-        statusCard.style.borderColor =
-            "";
-
+    if (statusBadge) {
+        statusBadge.className = "stat-badge-buzzer";
     }
 
-
-    if (
-        statusBadge
-    ) {
-
-        statusBadge.className =
-            "stat-badge-buzzer";
-
+    if (statusBadgeText) {
+        statusBadgeText.textContent = "Standby";
     }
 
-
-    if (
-        statusBadgeText
-    ) {
-
-        statusBadgeText.textContent =
-            "Standby";
-
+    if (statusSubText) {
+        statusSubText.textContent = "Sistem sirine dalam mode normal";
     }
 
-
-    if (
-        statusSubText
-    ) {
-
-        statusSubText.textContent =
-            "Sistem sirine dalam mode normal";
-
+    if (statusPulseDot) {
+        statusPulseDot.className = "status-pulse-dot";
     }
 
+    if (activeStatusBadge) {
+        activeStatusBadge.className = "status-badge status-none";
 
-    if (
-        statusPulseDot
-    ) {
-
-        statusPulseDot.className =
-            "status-pulse-dot";
-
+        activeStatusBadge.textContent = "Tidak Ada";
     }
-
-
-    if (
-        activeStatusBadge
-    ) {
-
-        activeStatusBadge.className =
-            "status-badge status-none";
-
-        activeStatusBadge.textContent =
-            "Tidak Ada";
-
-    }
-
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -1916,110 +1517,41 @@ function updateStatusBuzzer(
 |--------------------------------------------------------------------------
 */
 
-function getActivePublicPanics(
-    panicData
-) {
+function getActivePublicPanics(panicData) {
+    const activePanics = [];
 
-    const activePanics =
-        [];
-
-
-    for (
-        const [
-            zoneName,
-            zoneData
-        ]
-        of Object.entries(
-            panicData || {}
-        )
-    ) {
-
-        if (
-            !zoneData ||
-            typeof zoneData !== "object"
-        ) {
-
+    for (const [zoneName, zoneData] of Object.entries(panicData || {})) {
+        if (!zoneData || typeof zoneData !== "object") {
             continue;
-
         }
 
-
-        for (
-            const [
-                deviceKey,
-                deviceData
-            ]
-            of Object.entries(
-                zoneData
-            )
-        ) {
-
-            if (
-                !deviceData ||
-                typeof deviceData !== "object"
-            ) {
-
+        for (const [deviceKey, deviceData] of Object.entries(zoneData)) {
+            if (!deviceData || typeof deviceData !== "object") {
                 continue;
-
             }
 
-
-            if (
-                deviceData.active === true
-            ) {
-
+            if (deviceData.active === true) {
                 activePanics.push({
+                    device: deviceData.device || deviceKey,
 
-                    device:
-                        deviceData.device ||
-                        deviceKey,
+                    zona: deviceData.zona || zoneName,
 
-                    zona:
-                        deviceData.zona ||
-                        zoneName,
+                    lokasi: deviceData.lokasi || "-",
 
-                    lokasi:
-                        deviceData.lokasi ||
-                        "-",
+                    active: true,
 
-                    active:
-                        true,
-
-                    last_update:
-                        deviceData.last_update ||
-                        null
-
+                    last_update: deviceData.last_update || null,
                 });
-
             }
-
         }
-
     }
 
-
-    activePanics.sort(
-        (
-            a,
-            b
-        ) => {
-
-            return (
-                Number(
-                    b.last_update || 0
-                ) -
-                Number(
-                    a.last_update || 0
-                )
-            );
-
-        }
-    );
-
+    activePanics.sort((a, b) => {
+        return Number(b.last_update || 0) - Number(a.last_update || 0);
+    });
 
     return activePanics;
 }
-
 
 /*
 |--------------------------------------------------------------------------
@@ -2028,458 +1560,206 @@ function getActivePublicPanics(
 */
 
 onValue(
-
     perumahanRef,
 
-    async (
-        snapshot
-    ) => {
-
-        const startTime =
-            performance.now();
+    async (snapshot) => {
+        const startTime = performance.now();
 
         showInitialLoading();
 
-
-        const currentVersion =
-            ++db1Version;
-
+        const currentVersion = ++db1Version;
 
         try {
+            const perumahanData = snapshot.val() || {};
 
-            const perumahanData =
-                snapshot.val() || {};
-
-
-            latestPerumahanData =
-                perumahanData;
-
+            latestPerumahanData = perumahanData;
 
             // ✅ Schedule user count update (tidak langsung dihitung)
             scheduleUserCountUpdate();
 
+            const perumahanIds = Object.entries(perumahanData)
+                .filter(([key, value]) => {
+                    return (
+                        key !== "buzzers" && value && typeof value === "object"
+                    );
+                })
+                .map(([key]) => key);
 
-           const perumahanIds = Object.entries(perumahanData)
-    .filter(([key, value]) => {
-
-        return (
-            key !== "buzzers" &&
-            value &&
-            typeof value === "object"
-        );
-
-    })
-    .map(([key]) => key);
-
-
-            if (
-                totalPerumahan
-            ) {
-
+            if (totalPerumahan) {
                 totalPerumahan.textContent =
-                    perumahanIds.length
-                        .toLocaleString(
-                            "id-ID"
-                        );
-
+                    perumahanIds.length.toLocaleString("id-ID");
             }
 
+            console.log("====================================");
 
-            console.log(
-                "===================================="
-            );
+            console.log("DB1 PERUMAHAN UPDATE");
 
-            console.log(
-                "DB1 PERUMAHAN UPDATE"
-            );
+            console.log("Current Perumahan ID:", currentPerumahanId);
 
-            console.log(
-                "Current Perumahan ID:",
-                currentPerumahanId
-            );
+            console.log("Jumlah perumahan:", perumahanIds.length);
 
-            console.log(
-                "Jumlah perumahan:",
-                perumahanIds.length
-            );
+            console.log("Perumahan yang diproses:", perumahanIds);
 
-            console.log(
-                "Perumahan yang diproses:",
-                perumahanIds
-            );
+            console.log("Data perumahan:", perumahanData);
 
-            console.log(
-                "Data perumahan:",
-                perumahanData
-            );
+            console.log("====================================");
 
-            console.log(
-                "===================================="
-            );
+            if (perumahanIds.length === 0) {
+                updateStatusBuzzer("off", "off");
 
+                renderLiveAlert(null, null, "off", "off");
 
-            if (
-                perumahanIds.length === 0
-            ) {
-
-                updateStatusBuzzer(
-                    "off",
-                    "off"
-                );
-
-
-                renderLiveAlert(
-                    null,
-                    null,
-                    "off",
-                    "off"
-                );
-
-
-                logPerformance(
-                    "DB1 dashboard",
-                    startTime
-                );
+                logPerformance("DB1 dashboard", startTime);
 
                 hideInitialLoading();
 
                 return;
-
             }
 
+            const monitorPromises = perumahanIds.map(async (perumahanId) => {
+                const perumahan = perumahanData[perumahanId] || {};
 
-            const monitorPromises =
-                perumahanIds.map(
-                    async (
-                        perumahanId
-                    ) => {
+                console.log("Memeriksa perumahan:", perumahanId);
 
-                        const perumahan =
-                            perumahanData[
-                                perumahanId
-                            ] || {};
+                return await getLatestMonitor(perumahanId, perumahan);
+            });
 
+            const monitorResults = await Promise.all(monitorPromises);
 
-                        console.log(
-                            "Memeriksa perumahan:",
-                            perumahanId
-                        );
-
-
-                        return await getLatestMonitor(
-                            perumahanId,
-                            perumahan
-                        );
-
-                    }
-                );
-
-
-            const monitorResults =
-                await Promise.all(
-                    monitorPromises
-                );
-
-
-            if (
-                currentVersion !==
-                db1Version
-            ) {
-
-                console.log(
-                    "Hasil DB1 lama diabaikan."
-                );
+            if (currentVersion !== db1Version) {
+                console.log("Hasil DB1 lama diabaikan.");
 
                 hideInitialLoading();
 
                 return;
-
             }
 
+            let activeBuzzerResult = null;
 
-            let activeBuzzerResult =
-                null;
-
-
-            for (
-                const result
-                of monitorResults
-            ) {
-
-                if (
-                    !result
-                ) {
-
+            for (const result of monitorResults) {
+                if (!result) {
                     continue;
-
                 }
 
+                const perumahan = result.perumahan || {};
 
-                const perumahan =
-                    result.perumahan ||
-                    {};
+                const state = String(perumahan?.buzzers?.main?.state || "off")
+                    .toLowerCase()
+                    .trim();
 
+                console.log("====================================");
 
-                const state =
-                    String(
-                        perumahan
-                            ?.buzzers
-                            ?.main
-                            ?.state ||
-                        "off"
-                    )
-                        .toLowerCase()
-                        .trim();
+                console.log("PERUMAHAN:", result.perumahanId);
 
+                console.log("BUZZER STATE:", state);
 
-                console.log(
-                    "===================================="
-                );
+                console.log("MONITOR:", result.monitor);
 
-                console.log(
-                    "PERUMAHAN:",
-                    result.perumahanId
-                );
+                console.log("====================================");
 
-                console.log(
-                    "BUZZER STATE:",
-                    state
-                );
-
-                console.log(
-                    "MONITOR:",
-                    result.monitor
-                );
-
-                console.log(
-                    "===================================="
-                );
-
-
-                if (
-                    state === "on"
-                ) {
-
-                    if (
-                        !activeBuzzerResult
+                if (state === "on") {
+                    if (!activeBuzzerResult) {
+                        activeBuzzerResult = result;
+                    } else if (
+                        result.timestamp > activeBuzzerResult.timestamp
                     ) {
-
-                        activeBuzzerResult =
-                            result;
-
-                    }
-
-                    else if (
-                        result.timestamp >
-                        activeBuzzerResult.timestamp
+                        activeBuzzerResult = result;
+                    } else if (
+                        result.timestamp === activeBuzzerResult.timestamp &&
+                        result.monitorKey > activeBuzzerResult.monitorKey
                     ) {
-
-                        activeBuzzerResult =
-                            result;
-
+                        activeBuzzerResult = result;
                     }
-
-                    else if (
-                        result.timestamp ===
-                        activeBuzzerResult.timestamp &&
-                        result.monitorKey >
-                        activeBuzzerResult.monitorKey
-                    ) {
-
-                        activeBuzzerResult =
-                            result;
-
-                    }
-
                 }
-
             }
 
+            if (!activeBuzzerResult) {
+                console.log("Tidak ada buzzer ON.");
 
-            if (
-                !activeBuzzerResult
-            ) {
+                updateStatusBuzzer("off", "off");
 
-                console.log(
-                    "Tidak ada buzzer ON."
-                );
+                renderLiveAlert(null, null, "off", "off");
 
+                logPerformance("DB1 dashboard", startTime);
 
-                updateStatusBuzzer(
-                    "off",
-                    "off"
-                );
-
-
-                renderLiveAlert(
-                    null,
-                    null,
-                    "off",
-                    "off"
-                );
-
-
-                logPerformance(
-                    "DB1 dashboard",
-                    startTime
-                );
-
-
-                console.log(
-                    `DB1 Perumahan: ${perumahanIds.length}`
-                );
-
+                console.log(`DB1 Perumahan: ${perumahanIds.length}`);
 
                 console.log(
                     `DB1 Monitor diperiksa: ${
-                        monitorResults.filter(
-                            Boolean
-                        ).length
-                    }`
+                        monitorResults.filter(Boolean).length
+                    }`,
                 );
 
                 hideInitialLoading();
 
                 return;
-
             }
 
+            const latestMonitor = activeBuzzerResult;
 
-            const latestMonitor =
-                activeBuzzerResult;
+            const latestPerumahan = activeBuzzerResult.perumahan;
 
+            const mainState = String(
+                latestPerumahan?.buzzers?.main?.state || "off",
+            )
+                .toLowerCase()
+                .trim();
 
-            const latestPerumahan =
-                activeBuzzerResult.perumahan;
+            const priority = String(
+                latestMonitor?.monitor?.priority ||
+                    latestPerumahan?.buzzers?.main?.priority ||
+                    "biasa",
+            )
+                .toLowerCase()
+                .trim();
 
+            console.log("====================================");
 
-            const mainState =
-                String(
-                    latestPerumahan
-                        ?.buzzers
-                        ?.main
-                        ?.state ||
-                    "off"
-                )
-                    .toLowerCase()
-                    .trim();
+            console.log("PERUMAHAN AKTIF");
 
+            console.log("ID:", latestMonitor.perumahanId);
 
-            const priority =
-                String(
-                    latestMonitor
-                        ?.monitor
-                        ?.priority ||
-                    latestPerumahan
-                        ?.buzzers
-                        ?.main
-                        ?.priority ||
-                    "biasa"
-                )
-                    .toLowerCase()
-                    .trim();
+            console.log("BUZZER:", mainState);
 
+            console.log("PRIORITY:", priority);
 
-            console.log(
-                "===================================="
-            );
+            console.log("MONITOR:", latestMonitor.monitor);
 
-            console.log(
-                "PERUMAHAN AKTIF"
-            );
+            console.log("====================================");
 
-            console.log(
-                "ID:",
-                latestMonitor.perumahanId
-            );
-
-            console.log(
-                "BUZZER:",
-                mainState
-            );
-
-            console.log(
-                "PRIORITY:",
-                priority
-            );
-
-            console.log(
-                "MONITOR:",
-                latestMonitor.monitor
-            );
-
-            console.log(
-                "===================================="
-            );
-
-
-            updateStatusBuzzer(
-                mainState,
-                priority
-            );
-
+            updateStatusBuzzer(mainState, priority);
 
             renderLiveAlert(
                 latestMonitor,
                 latestPerumahan,
                 mainState,
-                priority
+                priority,
             );
 
+            logPerformance("DB1 dashboard", startTime);
 
-            logPerformance(
-                "DB1 dashboard",
-                startTime
-            );
-
-
-            console.log(
-                `DB1 Perumahan: ${perumahanIds.length}`
-            );
-
+            console.log(`DB1 Perumahan: ${perumahanIds.length}`);
 
             console.log(
                 `DB1 Monitor diperiksa: ${
-                    monitorResults.filter(
-                        Boolean
-                    ).length
-                }`
+                    monitorResults.filter(Boolean).length
+                }`,
             );
 
             hideInitialLoading();
-
-        }
-
-        catch (
-            error
-        ) {
-
-            console.error(
-                "Error memproses DB1:",
-                error
-            );
+        } catch (error) {
+            console.error("Error memproses DB1:", error);
 
             hideInitialLoading();
-
         }
-
     },
 
-    (
-        error
-    ) => {
-
-        console.error(
-            "Firebase DB1 listener error:",
-            error
-        );
+    (error) => {
+        console.error("Firebase DB1 listener error:", error);
 
         hideInitialLoading();
-
-    }
-
+    },
 );
-
 
 /*
 |--------------------------------------------------------------------------
@@ -2488,80 +1768,38 @@ onValue(
 */
 
 onValue(
-
     panicChannelsRef,
 
-    (
-        snapshot
-    ) => {
-
-        const startTime =
-            performance.now();
+    (snapshot) => {
+        const startTime = performance.now();
 
         showInitialLoading();
 
-
         try {
+            const panicData = snapshot.val() || {};
 
-            const panicData =
-                snapshot.val() || {};
+            const activePanics = getActivePublicPanics(panicData);
 
+            renderPublicPanic(activePanics);
 
-            const activePanics =
-                getActivePublicPanics(
-                    panicData
-                );
+            console.log(`DB2 Panic aktif: ${activePanics.length}`);
 
-
-            renderPublicPanic(
-                activePanics
-            );
-
-
-            console.log(
-                `DB2 Panic aktif: ${activePanics.length}`
-            );
-
-
-            logPerformance(
-                "DB2 panicChannels",
-                startTime
-            );
+            logPerformance("DB2 panicChannels", startTime);
 
             hideInitialLoading();
-
-        }
-
-        catch (
-            error
-        ) {
-
-            console.error(
-                "Error membaca panicChannels:",
-                error
-            );
+        } catch (error) {
+            console.error("Error membaca panicChannels:", error);
 
             hideInitialLoading();
-
         }
-
     },
 
-    (
-        error
-    ) => {
-
-        console.error(
-            "Firebase panicChannels listener error:",
-            error
-        );
+    (error) => {
+        console.error("Firebase panicChannels listener error:", error);
 
         hideInitialLoading();
-
-    }
-
+    },
 );
-
 
 /*
 |--------------------------------------------------------------------------
@@ -2570,85 +1808,158 @@ onValue(
 */
 
 onValue(
-
     publicPanicsRef,
 
-    (
-        snapshot
-    ) => {
-
-        const startTime =
-            performance.now();
+    (snapshot) => {
+        const startTime = performance.now();
 
         showInitialLoading();
 
-
         try {
+            const publicPanicData = snapshot.val() || {};
 
-            const publicPanicData =
-                snapshot.val() || {};
-
-
-            latestPublicPanicsData =
-                publicPanicData;
-
+            latestPublicPanicsData = publicPanicData;
 
             // ✅ Schedule user count update (tidak langsung dihitung)
             scheduleUserCountUpdate();
 
-
             console.log(
                 "DB2 public_panics:",
-                Object.keys(
-                    publicPanicData
-                ).length
+                Object.keys(publicPanicData).length,
             );
-
 
             console.log(
                 "Total user unik:",
                 getTotalUniqueUsers(
                     latestPerumahanData,
-                    latestPublicPanicsData
-                )
+                    latestPublicPanicsData,
+                ),
             );
 
-
-            logPerformance(
-                "DB2 public_panics",
-                startTime
-            );
+            logPerformance("DB2 public_panics", startTime);
 
             hideInitialLoading();
-
-        }
-
-        catch (
-            error
-        ) {
-
-            console.error(
-                "Error membaca public_panics:",
-                error
-            );
+        } catch (error) {
+            console.error("Error membaca public_panics:", error);
 
             hideInitialLoading();
-
         }
-
     },
 
-    (
-        error
-    ) => {
-
-        console.error(
-            "Firebase public_panics listener error:",
-            error
-        );
+    (error) => {
+        console.error("Firebase public_panics listener error:", error);
 
         hideInitialLoading();
+    },
+);
 
+/*
+|--------------------------------------------------------------------------
+| SLA MONITORING & OVERDUE LIVE CALCULATION (ADMIN POSKO)
+|--------------------------------------------------------------------------
+*/
+
+function updateAdminSlaSummary() {
+    const thresholdMinutes = getSlaThresholdMinutes();
+    if (adminSlaThresholdSelect) {
+        adminSlaThresholdSelect.value = String(thresholdMinutes);
+    }
+    if (adminSlaTargetText) {
+        adminSlaTargetText.textContent = `${thresholdMinutes} Menit`;
+    }
+    if (adminOverdueSlaDesc) {
+        adminOverdueSlaDesc.textContent = `Melewati batas waktu respons (> ${thresholdMinutes} Menit)`;
     }
 
-);
+    let overdueCount = 0;
+
+    // 1. Check Public Panics
+    const pubData = latestPublicPanicsData || currentPublicPanicsData;
+    if (pubData && typeof pubData === "object") {
+        Object.values(pubData).forEach((report) => {
+            if (!report || typeof report !== "object") return;
+            const status = (report.status || "menunggu").toLowerCase().trim();
+            if (
+                status === "selesai" ||
+                status === "completed" ||
+                status === "done"
+            )
+                return;
+            const createdAt = report.created_at || report.last_update || 0;
+            const evalResult = evaluateReportSla(
+                createdAt,
+                status,
+                report.handled_at || null,
+            );
+            if (evalResult.isOverdue) {
+                overdueCount++;
+            }
+        });
+    }
+
+    // 2. Check Perumahan Monitor Panics
+    if (latestPerumahanData && typeof latestPerumahanData === "object") {
+        Object.values(latestPerumahanData).forEach((perum) => {
+            if (!perum || typeof perum !== "object" || !perum.monitor) return;
+            Object.values(perum.monitor).forEach((mon) => {
+                if (!mon || typeof mon !== "object") return;
+                const status = (mon.status || "menunggu").toLowerCase().trim();
+                if (
+                    status === "selesai" ||
+                    status === "completed" ||
+                    status === "done"
+                )
+                    return;
+                const ts = getMonitorTimestamp(mon);
+                const evalResult = evaluateReportSla(
+                    ts,
+                    status,
+                    mon.handled_at || null,
+                );
+                if (evalResult.isOverdue) {
+                    overdueCount++;
+                }
+            });
+        });
+    }
+
+    if (adminOverdueReportsCount) {
+        adminOverdueReportsCount.textContent = overdueCount;
+        adminOverdueReportsCount.style.color =
+            overdueCount > 0 ? "var(--dash-emergency)" : "";
+    }
+}
+
+// Initial calculation
+updateAdminSlaSummary();
+
+// Live 1-second ticker to update SLA timer and counts
+setInterval(() => {
+    updateAdminSlaSummary();
+}, 1000);
+
+// Listen to SLA threshold changes across windows/tabs/realtime
+window.addEventListener("panic-sla-changed", (evt) => {
+    console.log(
+        `[Admin Dashboard] SLA Threshold diperbarui ke ${evt.detail?.minutes} menit`,
+    );
+    updateAdminSlaSummary();
+});
+
+if (adminSlaThresholdSelect) {
+    adminSlaThresholdSelect.addEventListener("change", async (event) => {
+        const previousThreshold = getSlaThresholdMinutes();
+        const saved = await setSlaThresholdMinutes(event.target.value);
+
+        if (!saved) {
+            adminSlaThresholdSelect.value = String(previousThreshold);
+            if (typeof Swal !== "undefined") {
+                Swal.fire({
+                    icon: "error",
+                    title: "Batas SLA tidak tersimpan",
+                    text: "Perubahan gagal disimpan ke server. Nilai sebelumnya tetap digunakan.",
+                });
+            }
+        }
+    });
+}

@@ -128,7 +128,8 @@
             dashboard: "{{ route('dashboard') }}",
             petugasDashboard: "{{ route('petugas.dashboard') }}",
             petugasHistory: "{{ route('petugas.history') }}",
-            recapPublic: "{{ route('recap-public') }}"
+            recapPublic: "{{ route('recap-public') }}",
+            responseSlaUpdate: "{{ route('admin.response-sla.update') }}"
         };
 
         // Global Helper: Hash Password using Laravel native Bcrypt

@@ -97,11 +97,11 @@ Aplikasi juga menyediakan fitur pencarian instansi darurat terdekat berdasarkan 
 
 ## 👥 Role Pengguna
 
-| Role | Hak Akses |
-|------|-----------|
-| User | Membuat dan melihat laporan |
-| Petugas | Menangani laporan |
-| Admin | Mengelola sistem |
+| Role       | Hak Akses                     |
+| ---------- | ----------------------------- |
+| User       | Membuat dan melihat laporan   |
+| Petugas    | Menangani laporan             |
+| Admin      | Mengelola sistem              |
 | IoT Device | Mengirim request Panic Button |
 
 ---
@@ -136,6 +136,7 @@ Aplikasi juga menyediakan fitur pencarian instansi darurat terdekat berdasarkan 
                     │ Laporan      │
                     │ Status       │
                     └──────────────┘
+
 ```
 
 ---
@@ -177,7 +178,7 @@ Aplikasi juga menyediakan fitur pencarian instansi darurat terdekat berdasarkan 
 
 ```bash
 git clone https://github.com/username/panic-button.git
-```
+````
 
 Masuk ke folder project:
 
@@ -240,12 +241,40 @@ Buka file:
 Sesuaikan konfigurasi database:
 
 ```env
-FIREBASE_PERUMAHAN_URL= tambahkan URL firebase
-FIREBASE_PUBLIC_URL= tambahkan URL firebase
+FIREBASE_PERUMAHAN_URL=
+FIREBASE_PUBLIC_URL=
+FIREBASE_SERVICE_ACCOUNT_PATH=
 
 SESSION_DRIVER=file
 ```
 
+Isi URL dari konfigurasi Firebase deployment. Atur `FIREBASE_SERVICE_ACCOUNT_PATH` ke file JSON service account yang disimpan di luar direktori publik dan tidak dimasukkan ke repository. Service account harus memiliki akses database yang diperlukan pada kedua project Firebase. Jangan membagikan file credential atau meletakkannya di `public/`.
+
+## Pemantauan Batas Respons Panic Button
+
+Ambang respons diatur admin dari dashboard dalam satuan menit. Petugas hanya melihat ambang yang aktif. Pemeriksaan Laravel membaca laporan dari `perumahan/{key}/monitor`, `public_panics`, dan `reports`; ketika laporan menunggu melewati batas, sistem membuat satu catatan di `system_settings/response_sla_alerts` tanpa mengubah status atau waktu laporan asli.
+
+Jalankan pemeriksaan manual:
+
+```bash
+php artisan panic:check-sla
+```
+
+Untuk pengembangan lokal, jalankan scheduler worker:
+
+```bash
+CACHE_STORE=file php artisan schedule:work
+```
+
+Pada PowerShell, gunakan:
+
+```powershell
+$env:CACHE_STORE = 'file'; php artisan schedule:work
+```
+
+Di server, jalankan `php artisan schedule:run` setiap menit melalui cron atau scheduler platform. Sebelum mengaktifkan fitur, atur Firebase Realtime Database Rules agar client tidak dapat menulis `system_settings/response_sla` maupun `system_settings/response_sla_alerts`; perubahan SLA harus melalui route Laravel yang memeriksa role admin. Service account server harus tetap menjadi satu-satunya jalur untuk menulis kedua path tersebut.
+
+Pemeriksaan menyimpan riwayat overdue; tidak mengirim email atau push notification. Dashboard tetap menampilkan indikator berdasarkan laporan realtime. Saat ini pemeriksaan membaca seluruh node laporan yang didukung, sehingga volume data besar perlu ditinjau sebelum produksi dan dapat memerlukan indeks/status queue khusus.
 
 # ▶️ Cara Menjalankan Aplikasi
 
@@ -304,7 +333,7 @@ Leaflet menampilkan marker pada peta
 
 Kategori instansi:
 
-```text
+````text
 hospital
 police
 fire_station
@@ -318,7 +347,7 @@ Untuk menghindari terlalu banyak marker, direkomendasikan:
 ```text
 Radius: 3 - 5 KM
 Maksimal instansi: 30 - 50
-```
+````
 
 Contoh radius:
 

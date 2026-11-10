@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\EmergencyMapController;
+use App\Http\Controllers\ResponseSlaController;
 
 
 /*
@@ -110,6 +111,11 @@ Route::middleware(['role:admin'])->group(function () {
         return view('dashboard.index');
 
     })->name('dashboard');
+
+    Route::put('/admin/settings/response-sla', [
+        ResponseSlaController::class,
+        'update',
+    ])->name('admin.response-sla.update');
 
 
 
