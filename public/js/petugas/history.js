@@ -12,6 +12,10 @@ import {
     getSlaThresholdMinutes,
     getSlaThresholdMs,
 } from "../shared/sla-config.js";
+import {
+    maskLocation,
+    getApproximateMapUrl,
+} from "../shared/location-privacy.js";
 
 document.addEventListener("DOMContentLoaded", () => {
     /* =========================================================
@@ -670,7 +674,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                         <span class="report-location-info">
                             <i class="fa-solid fa-location-dot"></i>
-                            ${escapeHtml(report.location)}
+                            ${escapeHtml(maskLocation(report.location))}
                         </span>
 
                         ${
@@ -778,22 +782,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
         setModalStatusRadio(report.status);
 
-        let mapLinkHtml = "-";
-        if (report.locationUrl) {
+        const approximateMapUrl = getApproximateMapUrl(
+            report.latitude,
+            report.longitude,
+        );
+        let mapLinkHtml = "Area umum";
+        if (approximateMapUrl) {
             mapLinkHtml = `
-                <a href="${escapeHtml(report.locationUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;">
-                    <i class="fa-solid fa-map-location-dot"></i> Buka Google Maps
-                </a>
-            `;
-        } else if (
-            report.latitude &&
-            report.longitude &&
-            Number(report.latitude) !== 0 &&
-            Number(report.longitude) !== 0
-        ) {
-            mapLinkHtml = `
-                <a href="https://www.google.com/maps?q=${report.latitude},${report.longitude}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;">
-                    <i class="fa-solid fa-map-location-dot"></i> Buka Google Maps (${report.latitude}, ${report.longitude})
+                <a href="${approximateMapUrl}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;">
+                    <i class="fa-solid fa-map-location-dot"></i> Buka Peta Perkiraan
                 </a>
             `;
         }
@@ -822,7 +819,7 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="detail-row-item">
                 <span class="detail-row-label"><i class="fa-solid fa-location-dot"></i> Lokasi / Alamat</span>
-                <span class="detail-row-value">${escapeHtml(report.location)}</span>
+                <span class="detail-row-value">${escapeHtml(maskLocation(report.location))}</span>
             </div>
             <div class="detail-row-item">
                 <span class="detail-row-label"><i class="fa-solid fa-map-pin"></i> Peta Lokasi</span>

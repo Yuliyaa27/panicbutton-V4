@@ -6,6 +6,7 @@ import {
     get,
     update
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { maskLocation } from "../shared/location-privacy.js";
 
 
 /*
@@ -580,7 +581,7 @@ function renderActiveReport(report) {
                 <span class="report-location-value">
 
                     ${escapeHtml(
-        report.address || "-"
+        maskLocation(report.address)
     )}
 
                 </span>

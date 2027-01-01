@@ -15,6 +15,10 @@ import {
     evaluateReportSla,
     setSlaThresholdMinutes,
 } from "./shared/sla-config.js";
+import {
+    maskLocation,
+    getApproximateMapUrl,
+} from "./shared/location-privacy.js";
 
 /*
 |--------------------------------------------------------------------------
@@ -582,22 +586,19 @@ function renderPublicPanic(activePanics) {
                     }
 
                     let mapsButtonHtml = "";
-                    if (panic.locationUrl) {
+                    const approximateMapUrl = getApproximateMapUrl(
+                        panic.latitude,
+                        panic.longitude,
+                    );
+                    if (approximateMapUrl) {
                         mapsButtonHtml = `
-                        <a href="${panic.locationUrl}" target="_blank" rel="noopener noreferrer" class="btn-location-map">
+                        <a href="${approximateMapUrl}" target="_blank" rel="noopener noreferrer" class="btn-location-map">
                             <i class="fa-solid fa-map-location-dot"></i>
-                            <span>Buka Google Maps</span>
-                        </a>
-                    `;
-                    } else if (panic.latitude && panic.longitude) {
-                        mapsButtonHtml = `
-                        <a href="https://www.google.com/maps?q=${panic.latitude},${panic.longitude}" target="_blank" rel="noopener noreferrer" class="btn-location-map">
-                            <i class="fa-solid fa-map-location-dot"></i>
-                            <span>Buka Google Maps</span>
+                            <span>Buka Peta Perkiraan</span>
                         </a>
                     `;
                     } else {
-                        mapsButtonHtml = `<span style="font-size:12.5px; color:var(--dash-text-muted);"><i class="fa-solid fa-location-crosshairs"></i> Koordinat tidak tersedia</span>`;
+                        mapsButtonHtml = `<span style="font-size:12.5px; color:var(--dash-text-muted);"><i class="fa-solid fa-location-crosshairs"></i> Area umum</span>`;
                     }
 
                     const formattedTime = formatPublicPanicTime(
@@ -683,7 +684,7 @@ function renderPublicPanic(activePanics) {
                             <strong>Lokasi / Titik Kejadian:</strong>
                             <p>
                                 <i class="fa-solid fa-location-dot" style="color:var(--dash-emergency); margin-right:4px;"></i>
-                                ${escapeHtml(panic.address && panic.address !== "-" ? panic.address : panic.lokasi)}
+                                ${escapeHtml(maskLocation(panic.address && panic.address !== "-" ? panic.address : panic.lokasi))}
                             </p>
                         </div>
 
@@ -1099,10 +1100,11 @@ function renderLiveAlert(latestMonitor, latestPerumahan, mainState, priority) {
         Number.isFinite(lon) &&
         !(lat === 0 && lon === 0)
     ) {
-        mapsLink = `
+        const approximateMapUrl = getApproximateMapUrl(lat, lon);
+        mapsLink = approximateMapUrl ? `
 
             <a
-                href="https://www.google.com/maps?q=${lat},${lon}"
+                href="${approximateMapUrl}"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="btn-location-map"
@@ -1116,12 +1118,12 @@ function renderLiveAlert(latestMonitor, latestPerumahan, mainState, priority) {
                 ></i>
 
                 <span>
-                    Buka Google Maps
+                    Buka Peta Perkiraan
                 </span>
 
             </a>
 
-        `;
+        ` : mapsLink;
     }
 
     let priorityClass = "priority-biasa";
@@ -1211,7 +1213,7 @@ function renderLiveAlert(latestMonitor, latestPerumahan, mainState, priority) {
                             Rumah:
 
                             <strong>
-                                ${escapeHtml(houseNumber)}
+                                Disamarkan
                             </strong>
 
                         </span>
@@ -1288,7 +1290,7 @@ function renderLiveAlert(latestMonitor, latestPerumahan, mainState, priority) {
                             alert-info-value
                         "
                     >
-                        ${escapeHtml(perumahanLokasi)}
+                        ${escapeHtml(maskLocation(perumahanLokasi))}
                     </span>
 
                 </div>

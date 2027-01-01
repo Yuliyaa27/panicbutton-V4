@@ -11,6 +11,9 @@ import {
     set,
     remove
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import {
+    getApproximateMapUrl,
+} from "./shared/location-privacy.js";
 
 
 /* =========================================
@@ -394,16 +397,20 @@ function renderTable() {
     } else {
         tableBody.innerHTML = paginatedData
             .map(item => {
-                const locationHtml = (item.latitude && item.longitude && !(item.latitude === 0 && item.longitude === 0))
+                const approximateMapUrl = getApproximateMapUrl(
+                    item.latitude,
+                    item.longitude,
+                );
+                const locationHtml = approximateMapUrl
                     ? `<a
-                            href="https://www.google.com/maps?q=${encodeURIComponent(item.latitude)},${encodeURIComponent(item.longitude)}"
+                            href="${approximateMapUrl}"
                             target="_blank"
                             rel="noopener noreferrer"
                             class="location-link"
-                            title="Buka titik koordinat di Google Maps"
+                            title="Buka area perkiraan di Google Maps"
                         >
                             <i class="fa-solid fa-map-location-dot"></i>
-                            <span>Lihat Lokasi</span>
+                            <span>Lihat Area Perkiraan</span>
                         </a>`
                     : `<span style="color:var(--dash-text-muted); font-size:12px;">-</span>`;
 
@@ -415,7 +422,7 @@ function renderTable() {
 
                         <td data-label="No Rumah">
                             <span style="font-weight:600; color:var(--dash-text-muted);">
-                                ${escapeHtml(item.houseNumber)}
+                                Disamarkan
                             </span>
                         </td>
 
@@ -551,15 +558,13 @@ function exportRecapToExcel() {
 
     // 2. Isi data tabel log insiden
     dataToExport.forEach((item, idx) => {
-        let locationVal = "-";
-        if (item.latitude && item.longitude && !(item.latitude === 0 && item.longitude === 0)) {
-            locationVal = `https://www.google.com/maps?q=${item.latitude},${item.longitude}`;
-        }
+        const locationVal =
+            getApproximateMapUrl(item.latitude, item.longitude) || "Area umum";
 
         worksheetData.push([
             idx + 1,
             item.name || "-",
-            item.houseNumber || "-",
+            "Disamarkan",
             item.message || "-",
             item.priority || "-",
             item.status || "-",
@@ -592,13 +597,13 @@ function exportRecapToExcel() {
     // 6. Hyperlink Google Maps jika ada koordinat
     const startRow = 4; // Row 5 di excel (0-indexed = 4)
     dataToExport.forEach((item, idx) => {
-        if (item.latitude && item.longitude && !(item.latitude === 0 && item.longitude === 0)) {
+        const mapUrl = getApproximateMapUrl(item.latitude, item.longitude);
+        if (mapUrl) {
             const cellRef = XLSX.utils.encode_cell({ r: startRow + idx, c: 7 });
-            const mapUrl = `https://www.google.com/maps?q=${item.latitude},${item.longitude}`;
             ws[cellRef] = {
                 t: "s",
                 v: mapUrl,
-                l: { Target: mapUrl, Tooltip: "Buka Google Maps" }
+                l: { Target: mapUrl, Tooltip: "Buka area perkiraan di Google Maps" }
             };
         }
     });

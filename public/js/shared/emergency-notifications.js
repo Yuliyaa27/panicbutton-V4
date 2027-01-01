@@ -17,6 +17,7 @@ import {
     getSlaThresholdMinutes,
     evaluateReportSla
 } from "./sla-config.js";
+import { maskLocation } from "./location-privacy.js";
 
 (function () {
     // 1. Verify Role: Only Admin and Petugas should receive these alerts
@@ -113,7 +114,8 @@ import {
 
     // 4. Session Storage & Deduplication Management
     const STORAGE_KEY = "panic_seen_alerts_ids";
-    const OVERDUE_STORAGE_KEY = "panic_seen_overdue_alerts_ids";
+    const OVERDUE_REMINDER_STORAGE_KEY = "panic_overdue_reminder_last_sent_at";
+    const OVERDUE_REMINDER_INTERVAL_MS = 5 * 60 * 1000;
     const UNHANDLED_24H_STORAGE_KEY = "panic_seen_unhandled_24h_alert_ids";
 
     function getSeenAlertIds() {
@@ -134,22 +136,49 @@ import {
         } catch (e) { }
     }
 
-    function getSeenOverdueAlertIds() {
+    function getOverdueReminderTimes() {
         try {
-            const raw = sessionStorage.getItem(OVERDUE_STORAGE_KEY);
-            return raw ? new Set(JSON.parse(raw)) : new Set();
+            const raw = localStorage.getItem(OVERDUE_REMINDER_STORAGE_KEY);
+            if (!raw) return new Map();
+
+            const stored = JSON.parse(raw);
+            if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+                return new Map();
+            }
+
+            return new Map(
+                Object.entries(stored).filter(
+                    ([, timestamp]) =>
+                        typeof timestamp === "number" &&
+                        Number.isFinite(timestamp) &&
+                        timestamp > 0,
+                ),
+            );
         } catch (e) {
-            return new Set();
+            console.warn("Gagal membaca waktu pengingat SLA terakhir.", e);
+            return new Map();
         }
     }
 
-    function markOverdueAlertAsSeen(id) {
+    function markOverdueReminderSent(id, timestamp) {
         try {
-            const seen = getSeenOverdueAlertIds();
-            seen.add(id);
-            const arr = Array.from(seen).slice(-200);
-            sessionStorage.setItem(OVERDUE_STORAGE_KEY, JSON.stringify(arr));
-        } catch (e) { }
+            overdueReminderTimes.delete(id);
+            overdueReminderTimes.set(id, timestamp);
+            while (overdueReminderTimes.size > 200) {
+                overdueReminderTimes.delete(overdueReminderTimes.keys().next().value);
+            }
+
+            const stored = {};
+            overdueReminderTimes.forEach((sentAt, reportId) => {
+                stored[reportId] = sentAt;
+            });
+            localStorage.setItem(
+                OVERDUE_REMINDER_STORAGE_KEY,
+                JSON.stringify(stored),
+            );
+        } catch (e) {
+            console.warn("Gagal menyimpan waktu pengingat SLA terakhir.", e);
+        }
     }
 
     function getSeenUnhandled24HourAlertIds() {
@@ -173,13 +202,31 @@ import {
     }
 
     const seenAlertIds = getSeenAlertIds();
-    const seenOverdueAlertIds = getSeenOverdueAlertIds();
+    const overdueReminderTimes = getOverdueReminderTimes();
     const seenUnhandled24HourAlertIds = getSeenUnhandled24HourAlertIds();
     const pendingUnhandled24HourAlertIds = new Set();
     const unhandledReportsRegistry = new Map();
     const pageStartTime = Date.now();
     // Allow notifications for reports created up to 20 seconds before page load
     const freshThreshold = pageStartTime - 20000;
+
+    window.addEventListener("storage", (event) => {
+        if (event.key !== OVERDUE_REMINDER_STORAGE_KEY || !event.newValue) return;
+
+        try {
+            const stored = JSON.parse(event.newValue);
+            if (!stored || typeof stored !== "object" || Array.isArray(stored)) return;
+
+            overdueReminderTimes.clear();
+            Object.entries(stored).forEach(([id, timestamp]) => {
+                if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+                    overdueReminderTimes.set(id, timestamp);
+                }
+            });
+        } catch (error) {
+            console.warn("Gagal menyinkronkan waktu pengingat SLA antar-tab.", error);
+        }
+    });
 
     // Helper: Parse Timestamp
     function parseTimestamp(rawTime, item = {}) {
@@ -263,7 +310,7 @@ import {
             infoItemsHtml += `
                 <div class="emergency-toast-info-item">
                     <i class="fa-solid fa-location-dot"></i>
-                    <span>${escapeHtml(data.location)}</span>
+                    <span>${escapeHtml(maskLocation(data.location))}</span>
                 </div>
             `;
         }
@@ -399,7 +446,7 @@ import {
                     </div>
                     <div class="emergency-toast-info-item">
                         <i class="fa-solid fa-location-dot"></i>
-                        <span>${escapeHtml(data.location || '-')}</span>
+                        <span>${escapeHtml(maskLocation(data.location || '-'))}</span>
                     </div>
                     ${data.note && data.note !== '-' ? `
                         <div class="emergency-toast-info-item item-note">
@@ -869,17 +916,20 @@ import {
         console.warn("panicChannels notification listener error:", err);
     });
 
-    // 10. Periodic SLA Overdue Escalation Checker (Anti-Spam & Dedicated Tone)
+    // 10. Periodic SLA Overdue Escalation Checker (5-minute reminders)
     function checkOverdueReports() {
         const slaMinutes = getSlaThresholdMinutes();
+        const now = Date.now();
         unhandledReportsRegistry.forEach((report, key) => {
             const sla = evaluateReportSla(report.time, slaMinutes);
-            if (sla.isOverdue) {
-                if (!seenOverdueAlertIds.has(key)) {
-                    seenOverdueAlertIds.add(key);
-                    markOverdueAlertAsSeen(key);
-                    showOverdueEscalationToast(report, sla);
-                }
+            const lastSentAt = overdueReminderTimes.get(key);
+            if (
+                sla.isOverdue &&
+                (lastSentAt === undefined ||
+                    now - lastSentAt >= OVERDUE_REMINDER_INTERVAL_MS)
+            ) {
+                markOverdueReminderSent(key, now);
+                showOverdueEscalationToast(report, sla);
             }
         });
     }

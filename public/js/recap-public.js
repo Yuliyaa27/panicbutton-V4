@@ -9,6 +9,11 @@ import {
     onValue,
     update
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import {
+    maskLocation,
+    getApproximateCoordinates,
+    getApproximateMapUrl,
+} from "./shared/location-privacy.js";
 
 /* =========================================================
    DOM ELEMENTS
@@ -292,10 +297,10 @@ function renderTable(filteredData) {
                        </span>`;
 
                 const fullAddress = item.address || "-";
-                const locationDisplay = escapeHtml(truncateLocation(fullAddress, 100));
+                const locationDisplay = escapeHtml(maskLocation(fullAddress));
                 const subLocation = item.assigned_device !== "-"
                     ? `Perangkat: ${escapeHtml(item.assigned_device)} (${escapeHtml(item.assigned_zone)})`
-                    : `Koordinat: ${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`;
+                    : "Koordinat disamarkan";
 
                 return `
                     <tr>
@@ -309,7 +314,7 @@ function renderTable(filteredData) {
                             ${timeStr}
                         </td>
                         <td>
-                            <div class="location-cell" title="${escapeAttribute(fullAddress)}">
+                            <div class="location-cell" title="${locationDisplay}">
                                 <div class="location-main">
                                     <span>${locationDisplay}</span>
                                 </div>
@@ -407,7 +412,7 @@ function renderMobileCards(items, totalItems) {
 
                     <div class="card-location-info">
                         <div class="card-location-text">
-                            <span>${escapeHtml(item.address)}</span>
+                            <span>${escapeHtml(maskLocation(item.address))}</span>
                         </div>
                         <div class="card-subtext">
                             Perangkat: ${escapeHtml(item.assigned_device)} (${escapeHtml(item.assigned_zone)})
@@ -502,29 +507,38 @@ window.openLocationModal = function (reportId) {
     const report = allData.find((r) => r.id === reportId);
     if (!report) return;
 
-    const lat = report.latitude || 0;
-    const lon = report.longitude || 0;
+    const coordinates = getApproximateCoordinates(
+        report.latitude,
+        report.longitude,
+    );
+    const lat = coordinates ? coordinates.latitude : 0;
+    const lon = coordinates ? coordinates.longitude : 0;
 
     if (modalLocationTitle) {
         modalLocationTitle.textContent = `Titik Kejadian (${report.assigned_device !== "-" ? report.assigned_device : "Publik"})`;
     }
-    if (modalAddress) modalAddress.textContent = report.address || "-";
-    if (modalCoords) modalCoords.textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+    if (modalAddress) modalAddress.textContent = maskLocation(report.address);
+    if (modalCoords) modalCoords.textContent = coordinates
+        ? `${lat.toFixed(2)}, ${lon.toFixed(2)} (perkiraan)`
+        : "Area umum";
     if (modalDevice) modalDevice.textContent = report.assigned_device || "-";
     if (modalZone) modalZone.textContent = report.assigned_zone || "-";
     if (modalTime) modalTime.textContent = formatFullDateTime(report.created_at);
 
     if (gmapsLinkBtn) {
-        const mapsUrl = report.location_url || `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
-        gmapsLinkBtn.href = mapsUrl;
+        const mapsUrl = getApproximateMapUrl(lat, lon);
+        gmapsLinkBtn.href = mapsUrl || "#";
+        gmapsLinkBtn.hidden = !mapsUrl;
     }
+    const mapElement = document.getElementById("mapElement");
+    if (mapElement) mapElement.hidden = !coordinates;
 
     if (locationModal) {
         locationModal.classList.add("active");
     }
 
-    if (typeof L !== "undefined") {
-        initLeafletMap(lat, lon, report.address);
+    if (coordinates && typeof L !== "undefined") {
+        initLeafletMap(lat, lon, maskLocation(report.address));
     }
 };
 
@@ -569,8 +583,14 @@ window.openDetailModal = function (reportId) {
             ? `<span class="status-badge status-badge-active"><span class="status-dot-active"></span> Aktif</span>`
             : `<span class="status-badge status-badge-completed"><span class="status-dot-completed"></span> Selesai</span>`;
     }
-    if (detailAddress) detailAddress.textContent = report.address || "-";
-    if (detailCoords) detailCoords.textContent = `${report.latitude.toFixed(6)}, ${report.longitude.toFixed(6)}`;
+    if (detailAddress) detailAddress.textContent = maskLocation(report.address);
+    const detailCoordinates = getApproximateCoordinates(
+        report.latitude,
+        report.longitude,
+    );
+    if (detailCoords) detailCoords.textContent = detailCoordinates
+        ? `${detailCoordinates.latitude.toFixed(2)}, ${detailCoordinates.longitude.toFixed(2)} (perkiraan)`
+        : "Area umum";
     if (detailDevice) detailDevice.textContent = report.assigned_device || "-";
     if (detailZone) detailZone.textContent = report.assigned_zone || "-";
     if (detailDistance) {

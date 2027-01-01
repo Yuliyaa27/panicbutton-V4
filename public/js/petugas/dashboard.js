@@ -18,6 +18,10 @@ import {
     evaluateReportSla,
     formatDuration,
 } from "../shared/sla-config.js";
+import {
+    maskLocation,
+    getApproximateMapUrl,
+} from "../shared/location-privacy.js";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Stat Elements
@@ -864,14 +868,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         // Location text
-        let locationDisplay = report.location;
-        if (
-            report.source === "perumahan" &&
-            report.houseNumber &&
-            report.houseNumber !== "-"
-        ) {
-            locationDisplay = `Rumah No. ${escapeHtml(report.houseNumber)} &bull; ${escapeHtml(report.perumahanName)}`;
-        }
+        const locationDisplay = maskLocation(report.location);
 
         return `
             <div class="report-stream-card ${cardAlarmClass}" id="dash_card_${escapeHtml(report.id)}">
@@ -961,17 +958,13 @@ document.addEventListener("DOMContentLoaded", () => {
         setModalRadioStatus(report.status);
 
         // Google Maps Link
-        let mapLinkHtml = "-";
-        if (report.locationUrl) {
-            mapLinkHtml = `<a href="${report.locationUrl}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;"><i class="fa-solid fa-map-location-dot"></i> Buka Google Maps</a>`;
-        } else if (
-            report.latitude &&
-            report.longitude &&
-            report.latitude != 0 &&
-            report.longitude != 0
-        ) {
-            mapLinkHtml = `<a href="https://www.google.com/maps?q=${report.latitude},${report.longitude}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;"><i class="fa-solid fa-map-location-dot"></i> Buka Google Maps (${report.latitude}, ${report.longitude})</a>`;
-        }
+        const approximateMapUrl = getApproximateMapUrl(
+            report.latitude,
+            report.longitude,
+        );
+        const mapLinkHtml = approximateMapUrl
+            ? `<a href="${approximateMapUrl}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline; font-weight:600;"><i class="fa-solid fa-map-location-dot"></i> Buka Peta Perkiraan</a>`
+            : "Area umum";
 
         modalPetugasBody.innerHTML = `
             <div class="detail-row-item">
@@ -993,7 +986,7 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="detail-row-item">
                 <span class="detail-row-label"><i class="fa-solid fa-location-dot"></i> Lokasi Kejadian</span>
-                <span class="detail-row-value">${escapeHtml(report.location)}</span>
+                <span class="detail-row-value">${escapeHtml(maskLocation(report.location))}</span>
             </div>
             <div class="detail-row-item">
                 <span class="detail-row-label"><i class="fa-solid fa-map-pin"></i> Koordinat Peta</span>

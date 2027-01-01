@@ -4,6 +4,7 @@ import {
     ref,
     onValue
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { maskLocation } from "../shared/location-privacy.js";
 
 
 const panicAlert =
@@ -128,7 +129,7 @@ if (!panicAlert) {
                                 <span>
                                     Lokasi:
                                     ${escapeHtml(
-                                        report.address || "-"
+                                        maskLocation(report.address)
                                     )}
                                 </span>
 

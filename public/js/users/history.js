@@ -4,6 +4,10 @@ import {
     ref,
     onValue
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import {
+    maskLocation,
+    getApproximateMapUrl,
+} from "../shared/location-privacy.js";
 
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -401,37 +405,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
                                     <span class="location-text">
                                         📍
-                                        ${escapeHtml(
-                        report.address || "Lokasi tidak tersedia"
-                    )}
+                                        ${escapeHtml(maskLocation(report.address))}
                                     </span>
 
-                                    ${report.location_url
+                                    ${getApproximateMapUrl(report.latitude, report.longitude)
                             ? `
                                                 <a
-                                                    href="${report.location_url || `https://www.google.com/maps/search/?api=1&query=${report.latitude},${report.longitude}`}"
+                                                    href="${getApproximateMapUrl(report.latitude, report.longitude)}"
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     class="location-link"
                                                 >
-                                                    Lihat lokasi
+                                                    Lihat area perkiraan
                                                 </a>
                                             `
-                            : (
-                                report.latitude != null &&
-                                report.longitude != null
-                            )
-                                ? `
-                                                    <a
-                                                        href="https://www.google.com/maps/search/?api=1&query=${report.latitude},${report.longitude}"
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        class="location-link"
-                                                    >
-                                                        Lihat lokasi
-                                                    </a>
-                                                `
-                                : ""
+                            : ""
                         }
 
                                     </div>
