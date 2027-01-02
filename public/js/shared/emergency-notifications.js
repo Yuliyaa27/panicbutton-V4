@@ -81,34 +81,88 @@ import { maskLocation } from "./location-privacy.js";
         }
     }
 
-    // Nada Peringatan Eskalasi Keterlambatan Respon (3 Rapid Urgent Beeps)
+    // Sirene elektronik naik-turun selama 10 detik
     function playOverdueEscalationChime() {
         try {
-            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            const AudioContextClass =
+                window.AudioContext || window.webkitAudioContext;
+
             if (!AudioContextClass) return;
-            if (!audioCtx) audioCtx = new AudioContextClass();
-            if (audioCtx.state === "suspended") audioCtx.resume();
 
-            const now = audioCtx.currentTime;
-            const freqs = [784, 988, 1175]; // G5, B5, D6 rapid urgent pulse
+            if (!audioCtx) {
+                audioCtx = new AudioContextClass();
+            }
 
-            freqs.forEach((freq, idx) => {
-                const startTime = now + (idx * 0.14);
+            const startSiren = () => {
+                const now = audioCtx.currentTime + 0.03;
+                const duration = 10;
                 const osc = audioCtx.createOscillator();
                 const gain = audioCtx.createGain();
 
+                const lowFrequency = 650;
+                const highFrequency = 1050;
+                const sweepDuration = 1;
+                const volume = 0.24;
+
+                // Suara sirene elektronik
                 osc.type = "sawtooth";
-                osc.frequency.setValueAtTime(freq, startTime);
-                gain.gain.setValueAtTime(0.24, startTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+                osc.frequency.setValueAtTime(lowFrequency, now);
+
+                // Nada naik dan turun secara bergantian
+                for (
+                    let elapsed = sweepDuration;
+                    elapsed < duration;
+                    elapsed += sweepDuration
+                ) {
+                    const targetFrequency =
+                        elapsed % 2 === 1
+                            ? highFrequency
+                            : lowFrequency;
+
+                    osc.frequency.linearRampToValueAtTime(
+                        targetFrequency,
+                        now + elapsed
+                    );
+                }
+
+                osc.frequency.linearRampToValueAtTime(
+                    lowFrequency,
+                    now + duration
+                );
+
+                // Pengaturan volume
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(
+                    volume,
+                    now + 0.15
+                );
+                gain.gain.setValueAtTime(
+                    volume,
+                    now + duration - 0.2
+                );
+                gain.gain.linearRampToValueAtTime(
+                    0.001,
+                    now + duration
+                );
 
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
-                osc.start(startTime);
-                osc.stop(startTime + 0.12);
-            });
-        } catch (e) {
-            console.warn("Overdue chime error:", e);
+
+                osc.start(now);
+                osc.stop(now + duration);
+            };
+
+            if (audioCtx.state === "suspended") {
+                audioCtx.resume()
+                    .then(startSiren)
+                    .catch((error) => {
+                        console.warn("Audio resume error:", error);
+                    });
+            } else {
+                startSiren();
+            }
+        } catch (error) {
+            console.warn("Overdue siren error:", error);
         }
     }
 

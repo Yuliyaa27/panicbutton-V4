@@ -1262,8 +1262,14 @@ document.addEventListener("DOMContentLoaded", () => {
                     : `Menunggu: ${sla.durationText}`;
             }
 
-            // Deteksi transisi status kartu ke overdue
-            if (sla.isOverdue && !badge.classList.contains("overdue")) {
+            // Deteksi perubahan kategori indikator SLA
+            const expectedBadgeClass = sla.isOverdue
+                ? "overdue"
+                : sla.isWarning
+                  ? "warning"
+                  : "normal";
+
+            if (!badge.classList.contains(expectedBadgeClass)) {
                 shouldBatchRerender = true;
             }
         });
